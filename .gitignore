@@ -1,0 +1,61 @@
+# --- Python 虚拟环境与字节码缓存 ---
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- PyInstaller 与桌面构建产物（保留 bid-checker.spec） ---
+build/
+dist/
+*.exe
+*.dmg
+*.app/
+*.spec
+!bid-checker.spec
+
+# --- 本地查重报告产物 ---
+report.md
+report.html
+report.json
+report_*.md
+report_*.html
+report_*.json
+bid_check_report.md
+bid_check_report.html
+
+# --- 截图与临时图片 ---
+gui_screenshot.png
+*.png
+*.jpg
+*.jpeg
+
+# --- 本地样本二进制文件（由 scripts/generate_samples.py 按需生成，不入库） ---
+samples/*.docx
+samples/*.pdf
+
+# --- 本地代理运行日志、PID、prompt 与测试日志 ---
+agy-*.log
+agy-*.pid
+agy-prompt-*.txt
+verify-tests.log
+*.log
+*.pid
+
+# --- 本地用户白名单与临时文件 ---
+whitelist.json
+*.tmp
+*.bak
+
+# --- 操作系统与编辑器临时文件 ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+.vscode/
+.idea/

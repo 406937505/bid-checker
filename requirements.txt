@@ -1,0 +1,24 @@
+# 标书查重软件第三方依赖（兼容 Python 3.9–3.12 与 Windows 免安装打包，全部安装于项目内 .venv）
+
+# --- 核心解析与查重引擎 ---
+python-docx>=1.1.2,<2.0          # 解析与生成 Word .docx（正文、表格、图片、元数据）
+PyMuPDF>=1.25.0,<1.28            # 解析文字版 .pdf、图片抽取与扫描件检测
+pillow>=10.4.0,<13.0             # 图像解码、白底合成、缩略图生成与样本构造
+opencv-python>=4.10.0,<6.0       # pHash/SIFT/RANSAC 图像比对（rapidocr-onnxruntime 亦依赖此包，单装一份避免覆盖冲突）
+numpy>=1.26.4,<3.0               # 数组运算与 NCC 相似度计算
+lxml>=5.2.0,<7.0                 # Word OpenXML 底层解析（python-docx 依赖）
+typing_extensions>=4.12.0        # Python 3.9 类型注解兼容
+
+# --- 中文桌面界面（已裁剪：改用 PySide6-Essentials 替代完整 PySide6） ---
+# 体积优化：本界面仅依赖 QtCore / QtGui / QtWidgets，改用 PySide6-Essentials（自动拉取匹配版本 shiboken6）
+# 可直接省去约 323 MB wheel 的 PySide6-Addons（WebEngine/3D/Charts/Multimedia 等），大幅缩减 Windows 打包体积。
+PySide6-Essentials>=6.8.0,<6.11
+
+# --- 离线证书 OCR（PP-OCRv4 ONNX 模型随包分发，Windows 免安装） ---
+# 体积影响：rapidocr-onnxruntime 内置 3 个 PP-OCRv4 ONNX 模型约 15.4 MB，
+# 连同 onnxruntime、Shapely、pyclipper、PyYAML 等传递依赖，离线 OCR 运行时合计约 70–100 MB。
+rapidocr-onnxruntime==1.4.4
+onnxruntime>=1.18.0,<2.0
+PyYAML>=6.0.1,<7.0
+Shapely>=2.0.4,<3.0
+pyclipper>=1.3.0.post5,<2.0
