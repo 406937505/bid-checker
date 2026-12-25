@@ -74,7 +74,7 @@ jobs:
       - name: Verify build output and write summary
         shell: pwsh
         run: |
-          $exePath = "dist/BidChecker.exe"
+          $exePath = "dist/LT-BidChecker1.0.exe"
           if (-not (Test-Path $exePath)) {
             Write-Error "Build failed: $exePath not found."
             exit 1
@@ -89,7 +89,7 @@ jobs:
           }
           @(
             "### Windows 免安装版构建结果"
-            "- **产物文件**: ``BidChecker.exe``"
+            "- **产物文件**: ``LT-BidChecker1.0.exe``"
             "- **版本号**: ``v${{ steps.meta.outputs.version }}``"
             "- **构建日期 (UTC)**: ``${{ steps.meta.outputs.build_date }}``"
             "- **文件大小**: ``$sizeMB MB``"
@@ -100,6 +100,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bid-checker-windows-v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.build_date }}
-          path: dist/BidChecker.exe
+          path: dist/LT-BidChecker1.0.exe
           if-no-files-found: error
           retention-days: 30
