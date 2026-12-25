@@ -5,7 +5,7 @@
     pyinstaller --clean --noconfirm bid-checker.spec
 
 构建产物：
-    dist/BidChecker.exe（单文件 --onefile + 窗口模式 --windowed / console=False）
+    dist/LT-BidChecker1.0.exe（单文件 --onefile + 窗口模式 --windowed / console=False）
 
 设计要点：
 - 仅使用 pathlib / os.path 等跨平台路径写法，可在 Windows CI（windows-latest, Python 3.12）直接执行；
@@ -227,7 +227,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name="BidChecker",
+    name="LT-BidChecker1.0",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

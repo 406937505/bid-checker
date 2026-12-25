@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Set, Tuple
 
 from bid_checker.config import CheckConfig
@@ -124,6 +124,7 @@ def apply_text_ignore_rules(
                     break
             if matched_tender:
                 blk.ignored_reason = "招标原文/固定条款"
+                blk.excluded_by_tender = True
                 stats["招标原文/固定条款"] += 1
                 continue
 
@@ -228,6 +229,67 @@ def compare_text_documents(
 
     matches.sort(key=lambda m: (-m.similarity, m.block_a.index, m.block_b.index))
     return matches
+
+
+def build_full_text_ngram_multiset(
+    doc: DocumentData,
+    ignore_company_names: Optional[List[str]] = None,
+    n: int = 5,
+) -> Optional[Counter[str]]:
+    """为单份文档构建全文字符 n-gram 多重集（用于全文一致性指标）。
+
+    口径：
+    - 扫描版 PDF 或无可用文本的空文档返回 None；
+    - 沿用页眉/页脚（解析阶段已过滤）与目录项忽略规则，但包含全部正文、标题、短段落与招标原文，
+      严格不受招标排除（--tender / --tender-file）与用户白名单影响；
+    - 使用原始 raw_text 规范化后拼接并构造字符 n-gram 多重集（Counter），保留重复段落计数。
+    """
+    if doc.is_scanned_pdf:
+        return None
+    parts: List[str] = []
+    for blk in doc.text_blocks:
+        if blk.ignored_reason == "目录项":
+            continue
+        norm = normalize_text(blk.raw_text, ignore_company_names)
+        if norm:
+            parts.append(norm)
+    full_norm = "".join(parts)
+    if not full_norm:
+        return None
+    if len(full_norm) < n:
+        return Counter([full_norm])
+    return Counter(full_norm[i : i + n] for i in range(len(full_norm) - n + 1))
+
+
+def compute_full_text_similarity_from_multisets(
+    counter_a: Optional[Counter[str]],
+    counter_b: Optional[Counter[str]],
+) -> Optional[float]:
+    """基于两个字符 n-gram 多重集计算 Sørensen-Dice 系数（0.0 ~ 1.0）。
+
+    任一方为 None 或空多重集时返回 None（不返回假 0% 或假 100%）。
+    """
+    if not counter_a or not counter_b:
+        return None
+    total_a = sum(counter_a.values())
+    total_b = sum(counter_b.values())
+    if total_a == 0 or total_b == 0:
+        return None
+    overlap = sum((counter_a & counter_b).values())
+    dice = (2.0 * overlap) / float(total_a + total_b)
+    return round(min(1.0, max(0.0, dice)), 6)
+
+
+def compute_full_text_similarity(
+    doc_a: DocumentData,
+    doc_b: DocumentData,
+    ignore_company_names: Optional[List[str]] = None,
+    n: int = 5,
+) -> Optional[float]:
+    """计算两份文档之间的全文一致性（含招标原文部分，字符 n-gram 多重集 Dice 系数）。"""
+    ca = build_full_text_ngram_multiset(doc_a, ignore_company_names=ignore_company_names, n=n)
+    cb = build_full_text_ngram_multiset(doc_b, ignore_company_names=ignore_company_names, n=n)
+    return compute_full_text_similarity_from_multisets(ca, cb)
 
 
 def compute_pairwise_text_rates(

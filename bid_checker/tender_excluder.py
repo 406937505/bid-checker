@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import unicodedata
 from collections import defaultdict
@@ -67,6 +68,24 @@ class _TenderBlockEntry:
     trigrams: Set[str]
 
 
+def _merged_interval_length(intervals: Sequence[Tuple[int, int]]) -> int:
+    """计算规范化字符半开区间 [start, end) 的并集总长度，避免重叠区间重复计数。"""
+    valid = sorted((max(0, s), max(0, e)) for s, e in intervals if e > s)
+    if not valid:
+        return 0
+    total = 0
+    cur_s, cur_e = valid[0]
+    for s, e in valid[1:]:
+        if s <= cur_e:
+            if e > cur_e:
+                cur_e = e
+        else:
+            total += cur_e - cur_s
+            cur_s, cur_e = s, e
+    total += cur_e - cur_s
+    return total
+
+
 @dataclass
 class _MatchedSpan:
     b_start: int  # 规范化文本起始下标（含）
@@ -76,6 +95,7 @@ class _MatchedSpan:
     match_type: str  # "片段一致" | "片段近似一致"
     similarity: float
     detail: str
+    covered_intervals: Tuple[Tuple[int, int], ...] = ()
 
 
 class TenderBaselineIndex:
@@ -227,11 +247,11 @@ class TenderBaselineIndex:
                     continue
                 dedup.append(r)
 
-            merged: List[Tuple[int, int, int, int, int]] = []  # bs, be, ts, te, exact_chars
+            merged: List[Tuple[int, int, int, int, int, List[Tuple[int, int]]]] = []  # bs, be, ts, te, exact_chars, runs
             for bs, be, ts, te in dedup:
                 run_len = be - bs
                 if merged:
-                    pbs, pbe, pts, pte, p_exact = merged[-1]
+                    pbs, pbe, pts, pte, p_exact, p_runs = merged[-1]
                     b_gap = bs - pbe
                     t_gap = ts - pte
                     if (
@@ -239,11 +259,12 @@ class TenderBaselineIndex:
                         and 0 <= t_gap <= max_gap
                         and abs(b_gap - t_gap) <= max_gap
                     ):
-                        merged[-1] = (pbs, be, pts, te, p_exact + run_len)
+                        p_runs.append((bs, be))
+                        merged[-1] = (pbs, be, pts, te, p_exact + run_len, p_runs)
                         continue
-                merged.append((bs, be, ts, te, run_len))
+                merged.append((bs, be, ts, te, run_len, [(bs, be)]))
 
-            for bs, be, ts, te, exact_chars in merged:
+            for bs, be, ts, te, exact_chars, exact_runs in merged:
                 span_len = be - bs
                 if exact_chars < min_seg:
                     continue
@@ -263,6 +284,7 @@ class TenderBaselineIndex:
                         match_type=m_type,
                         similarity=round(sim, 4),
                         detail=detail,
+                        covered_intervals=tuple(exact_runs),
                     )
                 )
 
@@ -285,6 +307,15 @@ class TenderBaselineIndex:
                 continue
             if any(occupied[i] for i in range(s, e)):
                 continue
+            clipped_runs: List[Tuple[int, int]] = []
+            for rs_i, re_i in cand.covered_intervals:
+                cs = max(s, rs_i)
+                ce = min(e, re_i)
+                if ce > cs:
+                    clipped_runs.append((cs, ce))
+            clipped_exact = _merged_interval_length(clipped_runs)
+            if clipped_exact < min_seg:
+                continue
             for i in range(s, e):
                 occupied[i] = True
             selected.append(
@@ -292,10 +323,11 @@ class TenderBaselineIndex:
                     b_start=s,
                     b_end=e,
                     entry_idx=cand.entry_idx,
-                    matched_chars=min(cand.matched_chars, e - s),
+                    matched_chars=clipped_exact,
                     match_type=cand.match_type,
                     similarity=cand.similarity,
                     detail=cand.detail,
+                    covered_intervals=tuple(clipped_runs),
                 )
             )
 
@@ -348,6 +380,12 @@ class TenderBaselineIndex:
             best_score = 0.0
             best_bi_cont = 0.0
             best_tri_cont = 0.0
+            best_ordered_ratio = 0.0
+            best_local_blocks: List[difflib.Match] = []
+
+            sent_len = len(sent_norm)
+            max_t_window = max(sent_len * 2, sent_len + 24)
+            min_ordered_chars = max(10, int(min_seg * 0.70))
 
             for eidx, tri_common in hit_counts.items():
                 tri_cont = tri_common / len(s_tri)
@@ -357,15 +395,54 @@ class TenderBaselineIndex:
                 bi_cont = len(s_bi & entry.bigrams) / max(1, len(s_bi))
                 if bi_cont < config.ignore.tender_sentence_containment_threshold:
                     continue
-                score = 0.5 * bi_cont + 0.5 * tri_cont
+
+                # 局部顺序匹配复核：防止长招标段中分散的常用 2/3-gram 误触发整句排除，
+                # 同时按真实有序重合子区间计入 covered_intervals，避免 matched_chars 虚高为整句长度
+                matcher = difflib.SequenceMatcher(None, sent_norm, entry.norm_text, autojunk=False)
+                mblocks = [mb for mb in matcher.get_matching_blocks() if mb.size >= 2]
+                if not mblocks:
+                    continue
+
+                cluster: List[difflib.Match] = []
+                cluster_chars = 0
+                for i_mb in range(len(mblocks)):
+                    t_limit = mblocks[i_mb].b + max_t_window
+                    cur_cluster: List[difflib.Match] = []
+                    cur_chars = 0
+                    for j_mb in range(i_mb, len(mblocks)):
+                        if mblocks[j_mb].b + mblocks[j_mb].size <= t_limit:
+                            cur_cluster.append(mblocks[j_mb])
+                            cur_chars += mblocks[j_mb].size
+                        else:
+                            break
+                    if cur_chars > cluster_chars:
+                        cluster_chars = cur_chars
+                        cluster = cur_cluster
+
+                ordered_ratio = cluster_chars / max(1, sent_len)
+                if cluster_chars < min_ordered_chars or ordered_ratio < 0.72:
+                    continue
+
+                score = 0.35 * bi_cont + 0.35 * tri_cont + 0.30 * ordered_ratio
                 if score > best_score:
                     best_score = score
                     best_entry = eidx
                     best_bi_cont = bi_cont
                     best_tri_cont = tri_cont
+                    best_ordered_ratio = ordered_ratio
+                    best_local_blocks = cluster
 
             if best_entry is not None:
                 ns, ne = norm_idxs[0], norm_idxs[-1] + 1
+                sent_cov: List[Tuple[int, int]] = []
+                for mb in best_local_blocks:
+                    cs = ns + mb.a
+                    ce = min(ne, ns + mb.a + mb.size)
+                    if ce > cs:
+                        sent_cov.append((cs, ce))
+                actual_matched = min(ne - ns, _merged_interval_length(sent_cov))
+                if actual_matched < min_ordered_chars:
+                    continue
                 for ni in range(ns, ne):
                     covered_norm[ni] = True
                 extra_spans.append(
@@ -373,13 +450,14 @@ class TenderBaselineIndex:
                         b_start=ns,
                         b_end=ne,
                         entry_idx=best_entry,
-                        matched_chars=ne - ns,
+                        matched_chars=actual_matched,
                         match_type="片段近似一致",
                         similarity=round(best_score, 4),
                         detail=(
                             f"句级高重合招标原文（2-gram包含度={best_bi_cont:.1%}，"
-                            f"3-gram包含度={best_tri_cont:.1%}）"
+                            f"3-gram包含度={best_tri_cont:.1%}，局部顺序重合={best_ordered_ratio:.1%}）"
                         ),
+                        covered_intervals=tuple(sent_cov),
                     )
                 )
 
@@ -392,14 +470,25 @@ class TenderBaselineIndex:
     ) -> Tuple[List[ExcludedTextItem], Dict[str, int]]:
         """对单份投标文件的正文段落执行片段级招标原文排除。
 
-        - 若整段（或去除招标片段后剩余不足最小查重字数）来自招标文件：整段标记为已排除，不计入重复率；
-        - 若为混合段落（部分招标原文 + 部分非招标正文）：仅剥离招标片段，剩余正文继续参与投标方间查重。
+        三分支规则（防止低覆盖整段误吞投标方自有/抄袭内容）：
+        1. 混合段落（剔除招标片段后剩余规范化文本 >= min_paragraph_chars）：
+           仅剥离招标片段，剩余非招标正文继续参与投标方间查重；
+        2. 整段排除（剩余 < min_paragraph_chars 且 招标覆盖率 >= tender_full_exclude_min_coverage，默认 70%）：
+           允许整段排除（normalized_text=""、ignored_reason="与招标文件一致，已排除"、excluded_by_tender=True）；
+        3. 低覆盖整段保留（剩余 < min_paragraph_chars 且 招标覆盖率 < 70%）：
+           低覆盖时整段排除会把投标方自有/抄袭内容一并吞掉，宁可保留整段让两两查重判断。
+           保留整段参与查重（normalized_text 保持整段规范化文本、remaining_raw_text=None、ignored_reason 不设招标排除），
+           同时将命中的招标片段写入审计清单并明确标注「覆盖率不足，整段保留查重」。
+
+        覆盖率口径：本段被招标片段覆盖的规范化字符数（区间并集，避免重叠重复计数）/ 段落规范化文本总长。
         """
         excluded_items: List[ExcludedTextItem] = []
         stats: Dict[str, int] = defaultdict(int)
 
         if doc.is_scanned_pdf or not self.text_entries:
             return excluded_items, dict(stats)
+
+        min_coverage = config.ignore.tender_full_exclude_min_coverage
 
         for blk in doc.text_blocks:
             if blk.is_ignored or blk.is_heading:
@@ -452,30 +541,66 @@ class TenderBaselineIndex:
                 remaining_raw = remaining_raw[1:].strip()
 
             remaining_norm = normalize_text(remaining_raw, config.ignore.ignore_company_names)
-            total_excluded_norm = sum(sp.b_end - sp.b_start for _, _, sp in raw_intervals)
-            is_partial = len(remaining_norm) >= config.min_paragraph_chars
 
-            blk.remaining_raw_text = remaining_raw
-            blk.tender_excluded_chars = total_excluded_norm
+            # 按区间并集计算本段招标覆盖率（避免重叠重复计数，近似句按真实有序匹配区间计）
+            covered_intervals: List[Tuple[int, int]] = []
+            for _, _, sp in raw_intervals:
+                if sp.covered_intervals:
+                    covered_intervals.extend(sp.covered_intervals)
+                else:
+                    covered_intervals.append((sp.b_start, sp.b_end))
+            covered_norm_chars = min(len(b_norm), _merged_interval_length(covered_intervals))
+            coverage_ratio = covered_norm_chars / len(b_norm) if b_norm else 0.0
+
+            is_partial = len(remaining_norm) >= config.min_paragraph_chars
+            is_full_excluded = (not is_partial) and (coverage_ratio >= min_coverage)
+            is_retained_low_cov = (not is_partial) and (coverage_ratio < min_coverage)
 
             if is_partial:
                 # 混合段落：更新参与查重的规范化文本为剩余非招标部分，继续保留在 active_text_blocks 中！
+                blk.remaining_raw_text = remaining_raw
+                blk.tender_excluded_chars = covered_norm_chars
                 blk.normalized_text = remaining_norm
+                blk.excluded_by_tender = False
                 stats["招标混合段落(剔除片段保留查重)"] += 1
-            else:
-                # 整段来自招标文件（或剩余不足最小查重字数）：整段排除，不计入重复率
+            elif is_full_excluded:
+                # 剩余不足最小查重字数且覆盖率 >= 70%：允许整段排除，不计入重复率
+                blk.remaining_raw_text = remaining_raw
+                blk.tender_excluded_chars = covered_norm_chars
                 blk.normalized_text = ""
                 blk.ignored_reason = "与招标文件一致，已排除"
+                blk.excluded_by_tender = True
                 stats["与招标文件一致(整段排除)"] += 1
+            else:
+                # 剩余不足最小查重字数但覆盖率 < 70%：不得整段排除！
+                # 低覆盖时整段排除会把投标方自有/抄袭内容一并吞掉，宁可保留整段让两两查重判断。
+                if not blk.normalized_text:
+                    blk.normalized_text = normalize_text(
+                        blk.raw_text, config.ignore.ignore_company_names
+                    )
+                blk.remaining_raw_text = None
+                blk.tender_excluded_chars = 0
+                blk.excluded_by_tender = False
+                stats["招标片段覆盖率不足(整段保留查重)"] += 1
+
+            audit_remaining_len = (
+                len(blk.normalized_text) if is_retained_low_cov else len(remaining_norm)
+            )
 
             for rs, re_idx, sp in raw_intervals:
                 entry = self.text_entries[sp.entry_idx]
                 frag_raw = blk.raw_text[rs:re_idx].strip()
-                frag_norm_len = sp.b_end - sp.b_start
-                if not is_partial and len(raw_intervals) == 1 and frag_norm_len >= int(len(b_norm) * 0.90):
+                frag_norm_len = sp.matched_chars if sp.covered_intervals else (sp.b_end - sp.b_start)
+                if is_full_excluded and len(raw_intervals) == 1 and coverage_ratio >= 0.90:
                     display_type = "整段一致"
                 else:
                     display_type = sp.match_type
+
+                item_detail = sp.detail
+                if is_retained_low_cov:
+                    item_detail = (
+                        f"{sp.detail}；覆盖率不足（{coverage_ratio:.1%}<{min_coverage:.0%}），整段保留查重"
+                    )
 
                 excluded_items.append(
                     ExcludedTextItem(
@@ -491,8 +616,10 @@ class TenderBaselineIndex:
                         match_type=display_type,
                         similarity=sp.similarity,
                         is_partial_paragraph=is_partial,
-                        remaining_char_len=len(remaining_norm),
-                        detail=sp.detail,
+                        remaining_char_len=audit_remaining_len,
+                        detail=item_detail,
+                        retained_full_paragraph=is_retained_low_cov,
+                        coverage_ratio=round(coverage_ratio, 4),
                     )
                 )
 

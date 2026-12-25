@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
+from bid_checker._version import __version__
 from bid_checker.models import CheckReport, DocumentData, ImageItem
 from bid_checker.text_matcher import highlight_common_spans
 
@@ -17,6 +18,12 @@ from bid_checker.text_matcher import highlight_common_spans
 def _fmt_pct(val: Optional[float]) -> str:
     if val is None:
         return "N/A（扫描件）"
+    return f"{val * 100:.1f}%"
+
+
+def _fmt_full_pct(val: Optional[float]) -> str:
+    if val is None:
+        return "N/A（扫描件/空文本）"
     return f"{val * 100:.1f}%"
 
 
@@ -41,6 +48,7 @@ def render_markdown_report(report: CheckReport) -> str:
     lines.append("")
     lines.append("> 离线查重分析报告 · 纯本地离线 · Word/PDF 跨格式查重")
     lines.append("")
+    lines.append(f"- **软件版本**：v{__version__}")
     lines.append(f"- **生成时间**：{report.generated_at}")
     lines.append(f"- **运行模式**：{mode_label}（按导入文件数自动切换）")
     te = report.tender_exclusion
@@ -66,13 +74,24 @@ def render_markdown_report(report: CheckReport) -> str:
     # 1. 核心分项指标概览（文字、图片、三方共同重复严格分开算，不混成单一总分）
     valid_rates = [ps.text_dup_rate for ps in report.pairwise_summaries if ps.text_dup_rate is not None]
     max_text_rate = max(valid_rates) if valid_rates else None
-    lines.append("## 一、分项查重概览（文字、图片、共同重复分开计分）")
+    valid_full_sims = [
+        ps.full_text_similarity for ps in report.pairwise_summaries if ps.full_text_similarity is not None
+    ]
+    max_full_sim = max(valid_full_sims) if valid_full_sims else None
+    lines.append("## 一、分项查重概览（全文一致性、剔除招标后文字重复率、图片、共同重复分开计分）")
     lines.append("")
     lines.append("| 指标项 | 数值 | 说明 |")
     lines.append("| --- | --- | --- |")
     lines.append(f"| 参检标书份数 | {len(report.documents)} 份 | 支持 .docx 与文字版 .pdf 跨格式比对 |")
+    full_sim_val_str = _fmt_full_pct(max_full_sim)
+    if max_full_sim is not None and max_full_sim >= 0.95:
+        full_sim_val_str = f"**{full_sim_val_str}（⚠ 两份文件几乎完全相同）**"
     lines.append(
-        f"| 最高两两文字重复率 | {_fmt_pct(max_text_rate)} | 仅统计有效正文段落，排除目录/页眉页脚/招标原文 |"
+        f"| 最高两两全文一致性（含招标原文） | {full_sim_val_str} | "
+        f"包含招标原文，不受招标排除与用户白名单影响（字符 5-gram 多重集 Dice；≥95% 触发高度雷同警告） |"
+    )
+    lines.append(
+        f"| 最高两两文字重复率（剔除招标原文后） | {_fmt_pct(max_text_rate)} | 仅统计有效正文段落，已排除目录/页眉页脚/招标原文 |"
     )
     lines.append(
         f"| 文本重复组数（跨 >=2 份） | {len(report.all_text_groups)} 组 | 含完全重复与改字/删句/调序近似重复 |"
@@ -96,24 +115,38 @@ def render_markdown_report(report: CheckReport) -> str:
         )
         lines.append(
             f"| 与招标文件一致已排除（可展开审计） | 文字 {te.excluded_text_segment_count} 处（{te.excluded_text_char_count} 字）/ 图片 {te.excluded_image_count} 张 | "
-            f"按片段级与单图排除，含混合段落保留非招标部分查重 {te.partial_paragraph_count} 段 |"
+            f"整段排除 {te.full_excluded_paragraph_count} 段，混合段保留 {te.partial_paragraph_count} 段"
+            + (
+                f"，低覆盖整段保留 {te.retained_low_coverage_paragraph_count} 段"
+                if te.retained_low_coverage_paragraph_count > 0
+                else ""
+            )
+            + " |"
         )
     lines.append("")
 
     # 2. 参检文件清单
     lines.append("## 二、参检文件清单")
     lines.append("")
-    lines.append("| 编号 | 文件名 | 格式 | 页数 | 有效正文段/字数 | 有效图片/忽略图片 | 文字层状态 |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+    lines.append(
+        "| 编号 | 文件名 | 格式 | 页数 | 全文段落数 | 参与查重段落数 | 招标已排除段落数 | 有效正文字数 | 有效图片/忽略图片 | 文字层状态 |"
+    )
+    lines.append("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
     for d in report.documents:
         pages_str = str(d.page_count) if d.page_count is not None else "Word(流式)"
         ignored_imgs = len(d.images) - len(d.active_images)
         layer_status = "**扫描版 PDF（文字无法查）**" if d.is_scanned_pdf else "正常"
         lines.append(
             f"| {d.doc_id} | {_escape_md(d.file_name)} | .{d.file_type} | {pages_str} | "
-            f"{len(d.active_text_blocks)} 段 / {d.active_char_count} 字 | "
-            f"{len(d.active_images)} 张 / 忽略 {ignored_imgs} 张 | {layer_status} |"
+            f"{d.total_paragraph_count} 段 | {d.active_paragraph_count} 段 | {d.tender_excluded_paragraph_count} 段 | "
+            f"{d.active_char_count} 字 | {len(d.active_images)} 张 / 忽略 {ignored_imgs} 张 | {layer_status} |"
         )
+    lines.append("")
+    lines.append(
+        "> **段落计数口径说明**：全文段落数 = 抽取的正文段落总数（不含章节标题与页眉页脚，含目录/短文本/招标排除/白名单等被忽略段）；"
+        "参与查重段落数 = 实际参与两两文字查重及重复率分母的有效段落数；"
+        "招标已排除段落数 = 因与招标基准一致而被整段排除的段落数（混合段落保留查重及覆盖率不足 70% 整段保留查重均不计入）。"
+    )
     lines.append("")
 
     if te.enabled:
@@ -131,10 +164,10 @@ def render_markdown_report(report: CheckReport) -> str:
             )
         lines.append("")
 
-    # 3. 两两相似度矩阵（文字重复率 与 图片重复组数 分开列两张表）
+    # 3. 两两相似度矩阵（剔除招标后文字重复率、全文一致性、图片重复组数 严格分开列三张表）
     lines.append("## 三、两两相似度矩阵")
     lines.append("")
-    lines.append("### 3.1 两两文字重复率矩阵（对称加权正文重合率）")
+    lines.append("### 3.1 两两文字重复率矩阵（剔除招标原文后，对称加权正文重合率）")
     lines.append("")
     header_cells = ["文件"] + [f"{d.doc_id} ({_escape_md(d.file_name)})" for d in report.documents]
     lines.append("| " + " | ".join(header_cells) + " |")
@@ -149,7 +182,25 @@ def render_markdown_report(report: CheckReport) -> str:
         lines.append("| " + " | ".join(row) + " |")
     lines.append("")
 
-    lines.append("### 3.2 两两图片重复组数矩阵（按重复图片组计数）")
+    lines.append("### 3.2 两两全文一致性矩阵（含招标原文，不受招标排除与白名单影响）")
+    lines.append("")
+    lines.append("| " + " | ".join(header_cells) + " |")
+    lines.append("| " + " | ".join(["---"] * len(header_cells)) + " |")
+    for da in report.documents:
+        row = [f"**{da.doc_id}** ({_escape_md(da.file_name)})"]
+        for db in report.documents:
+            if da.doc_id == db.doc_id:
+                row.append("—" if report.full_text_matrix.get((da.doc_id, da.doc_id)) is not None else "N/A")
+            else:
+                f_val = report.full_text_matrix.get((da.doc_id, db.doc_id))
+                if f_val is not None and f_val >= 0.95:
+                    row.append(f"**{f_val * 100:.1f}%（⚠几乎完全相同）**")
+                else:
+                    row.append(_fmt_full_pct(f_val))
+        lines.append("| " + " | ".join(row) + " |")
+    lines.append("")
+
+    lines.append("### 3.3 两两图片重复组数矩阵（按重复图片组计数）")
     lines.append("")
     lines.append("| " + " | ".join(header_cells) + " |")
     lines.append("| " + " | ".join(["---"] * len(header_cells)) + " |")
@@ -275,8 +326,16 @@ def render_markdown_report(report: CheckReport) -> str:
             f"### {ps.doc_a_id} ({ps.doc_a_name}) ↔ {ps.doc_b_id} ({ps.doc_b_name})"
         )
         lines.append("")
+        full_warn_tag = (
+            " **（⚠ 两份文件几乎完全相同）**"
+            if ps.full_text_similarity is not None and ps.full_text_similarity >= 0.95
+            else ""
+        )
         lines.append(
-            f"- **文字重复率**：{_fmt_pct(ps.text_dup_rate)}（{ps.doc_a_id} 被覆盖 {_fmt_pct(ps.text_coverage_a_in_b)}，"
+            f"- **全文一致性（含招标原文）**：{_fmt_full_pct(ps.full_text_similarity)}{full_warn_tag}"
+        )
+        lines.append(
+            f"- **文字重复率（剔除招标原文后）**：{_fmt_pct(ps.text_dup_rate)}（{ps.doc_a_id} 被覆盖 {_fmt_pct(ps.text_coverage_a_in_b)}，"
             f"{ps.doc_b_id} 被覆盖 {_fmt_pct(ps.text_coverage_b_in_a)}；完全重复 {ps.exact_text_matches} 对，近似重复 {ps.near_text_matches} 对）"
         )
         lines.append(
@@ -368,11 +427,14 @@ def render_markdown_report(report: CheckReport) -> str:
             )
             lines.append("| --- | --- | --- | --- | --- | --- | --- |")
             for item in te.excluded_text_items:
-                rem_note = (
-                    f"**{item.remaining_char_len} 字（保留查重）**"
-                    if item.is_partial_paragraph
-                    else f"{item.remaining_char_len} 字（整段已排除）"
-                )
+                if item.retained_full_paragraph:
+                    rem_note = (
+                        f"**{item.remaining_char_len} 字（覆盖率不足 {item.coverage_ratio * 100:.1f}%，整段保留查重）**"
+                    )
+                elif item.is_partial_paragraph:
+                    rem_note = f"**{item.remaining_char_len} 字（保留查重）**"
+                else:
+                    rem_note = f"{item.remaining_char_len} 字（整段已排除）"
                 lines.append(
                     f"| {item.bid_doc_id} ({_escape_md(item.bid_doc_name)}) | {_escape_md(item.bid_location)} | "
                     f"{_escape_md(item.match_type)} | {item.tender_doc_id}({_escape_md(item.tender_doc_name)}) · {_escape_md(item.tender_location)} | "
@@ -489,6 +551,9 @@ def report_to_dict(report: CheckReport) -> Dict[str, Any]:
                 "file_type": d.file_type,
                 "page_count": d.page_count,
                 "is_scanned_pdf": d.is_scanned_pdf,
+                "total_paragraphs": d.total_paragraph_count,
+                "active_paragraphs": d.active_paragraph_count,
+                "tender_excluded_paragraphs": d.tender_excluded_paragraph_count,
                 "active_text_blocks": len(d.active_text_blocks),
                 "active_char_count": d.active_char_count,
                 "active_images": len(d.active_images),
@@ -501,6 +566,7 @@ def report_to_dict(report: CheckReport) -> Dict[str, Any]:
             {
                 "doc_a": ps.doc_a_name,
                 "doc_b": ps.doc_b_name,
+                "full_text_similarity": ps.full_text_similarity,
                 "text_dup_rate": ps.text_dup_rate,
                 "text_coverage_a_in_b": ps.text_coverage_a_in_b,
                 "text_coverage_b_in_a": ps.text_coverage_b_in_a,
@@ -576,7 +642,9 @@ def report_to_dict(report: CheckReport) -> Dict[str, Any]:
             "stats": {
                 "excluded_text_segments": report.tender_exclusion.excluded_text_segment_count,
                 "excluded_text_chars": report.tender_exclusion.excluded_text_char_count,
+                "full_excluded_paragraphs": report.tender_exclusion.full_excluded_paragraph_count,
                 "partial_paragraphs_retained": report.tender_exclusion.partial_paragraph_count,
+                "retained_low_coverage_paragraphs": report.tender_exclusion.retained_low_coverage_paragraph_count,
                 "excluded_images": report.tender_exclusion.excluded_image_count,
             },
             "excluded_text_items": [
@@ -591,6 +659,8 @@ def report_to_dict(report: CheckReport) -> Dict[str, Any]:
                     "similarity": x.similarity,
                     "excluded_char_len": x.excluded_char_len,
                     "is_partial_paragraph": x.is_partial_paragraph,
+                    "retained_full_paragraph": x.retained_full_paragraph,
+                    "coverage_ratio": x.coverage_ratio,
                     "remaining_char_len": x.remaining_char_len,
                     "excluded_text": x.excluded_text,
                     "detail": x.detail,
@@ -692,6 +762,18 @@ def _rate_cell_style(val: Optional[float]) -> str:
     return "background:#f9fafb;color:#4b5563;"
 
 
+def _full_sim_cell_style(val: Optional[float]) -> str:
+    if val is None:
+        return "background:#f3f4f6;color:#6b7280;"
+    if val >= 0.95:
+        return "background:#fee2e2;color:#b91c1c;font-weight:700;"
+    if val >= 0.70:
+        return "background:#fef3c7;color:#b45309;font-weight:600;"
+    if val > 0:
+        return "background:#eff6ff;color:#1d4ed8;"
+    return "background:#f9fafb;color:#4b5563;"
+
+
 def _img_count_cell_style(cnt: int) -> str:
     if cnt >= 2:
         return "background:#fde8e8;color:#b91c1c;font-weight:700;"
@@ -714,6 +796,10 @@ def render_html_report(report: CheckReport) -> str:
     te = report.tender_exclusion
     valid_rates = [ps.text_dup_rate for ps in report.pairwise_summaries if ps.text_dup_rate is not None]
     max_text_rate = max(valid_rates) if valid_rates else None
+    valid_full_sims = [
+        ps.full_text_similarity for ps in report.pairwise_summaries if ps.full_text_similarity is not None
+    ]
+    max_full_sim = max(valid_full_sims) if valid_full_sims else None
 
     # 预先收集唯一证书编号汇总
     all_matched_certs = sorted(
@@ -886,6 +972,7 @@ def render_html_report(report: CheckReport) -> str:
   <div class="header-sub">离线查重分析报告 · 纯本地离线 · Word/PDF 跨格式查重</div>
   <div class="header-meta">
     <span><span class="pill pill-mode">{_esc(mode_label)}</span></span>
+    <span>软件版本：v{_esc(__version__)}</span>
     <span>生成时间：{_esc(report.generated_at)}</span>
     <span>证书 OCR：<span class="pill {'pill-ocr-on' if report.ocr_enabled else 'pill-ocr-off'}">{'已启用' if report.ocr_enabled else '未启用'}</span> {_esc(report.ocr_status_message)}</span>
     <span>招标排除基准：{'已导入 ' + str(len(te.tender_documents)) + ' 份（独立基准，不入矩阵）' if te.enabled else '未导入'}</span>
@@ -897,20 +984,40 @@ def render_html_report(report: CheckReport) -> str:
 
     # 告警横幅
     for w in report.warnings:
-        cls = "alert alert-danger" if "扫描版" in w else "alert"
+        cls = "alert alert-danger" if ("扫描版" in w or "几乎完全相同" in w) else "alert"
         chunks.append(f'<div class="{cls}">{_esc(w)}</div>')
 
     # 一、分项概览 KPI
-    chunks.append('<div class="section"><h2>一、分项查重概览（文字、图片、共同重复分开计分）</h2>')
+    chunks.append('<div class="section"><h2>一、分项查重概览（全文一致性、剔除招标后文字重复率、图片、共同重复分开计分）</h2>')
     chunks.append('<div class="kpi-grid">')
     chunks.append(
         f'<div class="kpi-card primary"><div class="kpi-label">参检投标文件</div>'
         f'<div class="kpi-val">{len(report.documents)} 份</div>'
         f'<div class="kpi-sub">支持 .docx / 文字版 .pdf 跨格式</div></div>'
     )
+    full_card_cls = (
+        "danger"
+        if (max_full_sim or 0.0) >= 0.95
+        else ("warn" if (max_full_sim or 0.0) >= 0.70 else "primary")
+    )
+    full_val_style = ' style="color:#dc2626;"' if (max_full_sim or 0.0) >= 0.95 else ""
+    full_card_label = (
+        "全文一致性（含招标原文）" if report.mode == "pair" else "最高两两全文一致性（含招标原文）"
+    )
+    full_card_sub = (
+        "⚠ 两份文件几乎完全相同（含招标原文部分）"
+        if (max_full_sim or 0.0) >= 0.95
+        else "含招标原文，不受招标排除与白名单影响（与剔除招标后重复率严格分开）"
+    )
+    chunks.append(
+        f'<div class="kpi-card {full_card_cls}">'
+        f'<div class="kpi-label">{full_card_label}</div>'
+        f'<div class="kpi-val"{full_val_style}>{_esc(_fmt_full_pct(max_full_sim))}</div>'
+        f'<div class="kpi-sub">{full_card_sub}</div></div>'
+    )
     chunks.append(
         f'<div class="kpi-card {"danger" if (max_text_rate or 0) >= 0.30 else "warn"}">'
-        f'<div class="kpi-label">最高两两文字重复率</div>'
+        f'<div class="kpi-label">最高两两文字重复率（剔除招标后）</div>'
         f'<div class="kpi-val">{_esc(_fmt_pct(max_text_rate))}</div>'
         f'<div class="kpi-sub">仅计有效正文，已排目录/页眉/招标原文</div></div>'
     )
@@ -946,7 +1053,11 @@ def render_html_report(report: CheckReport) -> str:
 
     # 参检文件清单
     chunks.append("<h3>参检投标文件清单</h3><table><thead><tr>")
-    chunks.append("<th>编号</th><th>文件名</th><th>格式</th><th>页数</th><th>有效正文段 / 字数</th><th>有效图片 / 忽略图片</th><th>文字层状态</th>")
+    chunks.append(
+        "<th>编号</th><th>文件名</th><th>格式</th><th>页数</th>"
+        "<th>全文段落数</th><th>参与查重段落数</th><th>招标已排除段落数</th>"
+        "<th>有效正文字数</th><th>有效图片 / 忽略图片</th><th>文字层状态</th>"
+    )
     chunks.append("</tr></thead><tbody>")
     for d in report.documents:
         pages_str = str(d.page_count) if d.page_count is not None else "Word(流式)"
@@ -958,10 +1069,17 @@ def render_html_report(report: CheckReport) -> str:
         )
         chunks.append(
             f"<tr><td><strong>{_esc(d.doc_id)}</strong></td><td>{_esc(d.file_name)}</td><td>.{_esc(d.file_type)}</td>"
-            f"<td>{_esc(pages_str)}</td><td>{len(d.active_text_blocks)} 段 / {d.active_char_count} 字</td>"
+            f"<td>{_esc(pages_str)}</td>"
+            f"<td>{d.total_paragraph_count} 段</td><td><strong>{d.active_paragraph_count} 段</strong></td>"
+            f"<td>{d.tender_excluded_paragraph_count} 段</td><td>{d.active_char_count} 字</td>"
             f"<td>{len(d.active_images)} 张 / 忽略 {ignored_imgs} 张</td><td>{status_html}</td></tr>"
         )
     chunks.append("</tbody></table>")
+    chunks.append(
+        '<p class="muted">段落计数口径：全文段落数 = 抽取的正文段落总数（不含章节标题与页眉页脚，含目录/短文本/招标排除/白名单等被忽略段）；'
+        "参与查重段落数 = 实际参与两两文字查重及重复率分母的有效段落数；"
+        "招标已排除段落数 = 因与招标基准一致而被整段排除的段落数（混合段落保留查重及覆盖率不足 70% 整段保留查重均不计入）。</p>"
+    )
 
     if te.enabled:
         chunks.append("<h3>招标基准文件（独立基准，不进入两两矩阵）</h3><table><thead><tr>")
@@ -980,7 +1098,7 @@ def render_html_report(report: CheckReport) -> str:
 
     # 二、两两相似度矩阵
     chunks.append('<div class="section"><h2>二、两两相似度矩阵</h2>')
-    chunks.append("<h3>2.1 两两文字重复率矩阵（对称加权正文重合率）</h3>")
+    chunks.append("<h3>2.1 两两文字重复率矩阵（剔除招标原文后，对称加权正文重合率）</h3>")
     chunks.append('<table class="matrix-table"><thead><tr><th>文件</th>')
     for d in report.documents:
         chunks.append(f"<th>{_esc(d.doc_id)}<br><span class=\"muted\">{_esc(d.file_name)}</span></th>")
@@ -996,7 +1114,26 @@ def render_html_report(report: CheckReport) -> str:
         chunks.append("</tr>")
     chunks.append("</tbody></table>")
 
-    chunks.append("<h3>2.2 两两图片重复组数矩阵（按重复图片组计数）</h3>")
+    chunks.append("<h3>2.2 两两全文一致性矩阵（含招标原文，不受招标排除与白名单影响）</h3>")
+    chunks.append('<table class="matrix-table"><thead><tr><th>文件</th>')
+    for d in report.documents:
+        chunks.append(f"<th>{_esc(d.doc_id)}<br><span class=\"muted\">{_esc(d.file_name)}</span></th>")
+    chunks.append("</tr></thead><tbody>")
+    for da in report.documents:
+        chunks.append(f"<tr><td>{_esc(da.doc_id)} ({_esc(da.file_name)})</td>")
+        for db in report.documents:
+            if da.doc_id == db.doc_id:
+                chunks.append('<td style="background:#f8fafc;color:#94a3b8;">—</td>')
+            else:
+                f_val = report.full_text_matrix.get((da.doc_id, db.doc_id))
+                label_txt = _fmt_full_pct(f_val)
+                if f_val is not None and f_val >= 0.95:
+                    label_txt = f"⚠ {label_txt}（几乎完全相同）"
+                chunks.append(f'<td style="{_full_sim_cell_style(f_val)}">{_esc(label_txt)}</td>')
+        chunks.append("</tr>")
+    chunks.append("</tbody></table>")
+
+    chunks.append("<h3>2.3 两两图片重复组数矩阵（按重复图片组计数）</h3>")
     chunks.append('<table class="matrix-table"><thead><tr><th>文件</th>')
     for d in report.documents:
         chunks.append(f"<th>{_esc(d.doc_id)}<br><span class=\"muted\">{_esc(d.file_name)}</span></th>")
@@ -1121,9 +1258,15 @@ def render_html_report(report: CheckReport) -> str:
     # 五、两两文字重复对照（高亮）
     chunks.append('<div class="section"><h2>五、文字重复对照（重复片段高亮 + 章节/页码定位）</h2>')
     for ps in report.pairwise_summaries:
+        full_badge = (
+            f' <span class="badge badge-high">⚠ 全文一致性 {_esc(_fmt_full_pct(ps.full_text_similarity))}（几乎完全相同）</span>'
+            if ps.full_text_similarity is not None and ps.full_text_similarity >= 0.95
+            else f' <span class="muted">｜全文一致性（含招标原文）{_esc(_fmt_full_pct(ps.full_text_similarity))}</span>'
+        )
         chunks.append(
             f"<h3>{_esc(ps.doc_a_id)} ({_esc(ps.doc_a_name)}) ↔ {_esc(ps.doc_b_id)} ({_esc(ps.doc_b_name)})"
-            f' <span class="muted">｜文字重复率 {_esc(_fmt_pct(ps.text_dup_rate))}（完全重复 {ps.exact_text_matches} 对，近似重复 {ps.near_text_matches} 对）｜图片重复 {ps.image_match_groups} 组</span></h3>'
+            f"{full_badge}"
+            f' <span class="muted">｜剔除招标后文字重复率 {_esc(_fmt_pct(ps.text_dup_rate))}（完全重复 {ps.exact_text_matches} 对，近似重复 {ps.near_text_matches} 对）｜图片重复 {ps.image_match_groups} 组</span></h3>'
         )
         if ps.note:
             chunks.append(f'<div class="alert alert-danger">{_esc(ps.note)}</div>')
@@ -1204,11 +1347,14 @@ def render_html_report(report: CheckReport) -> str:
                 "<table><thead><tr><th>投标文件</th><th>定位</th><th>排除类型</th><th>对应招标定位</th><th>排除字数</th><th>段落剩余查重字数</th><th>排除片段</th></tr></thead><tbody>"
             )
             for item in te.excluded_text_items:
-                rem_html = (
-                    f"<strong>{item.remaining_char_len} 字（保留查重）</strong>"
-                    if item.is_partial_paragraph
-                    else f"{item.remaining_char_len} 字（整段已排除）"
-                )
+                if item.retained_full_paragraph:
+                    rem_html = (
+                        f"<strong>{item.remaining_char_len} 字（覆盖率不足 {item.coverage_ratio * 100:.1f}%，整段保留查重）</strong>"
+                    )
+                elif item.is_partial_paragraph:
+                    rem_html = f"<strong>{item.remaining_char_len} 字（保留查重）</strong>"
+                else:
+                    rem_html = f"{item.remaining_char_len} 字（整段已排除）"
                 chunks.append(
                     f"<tr><td>{_esc(item.bid_doc_id)} ({_esc(item.bid_doc_name)})</td><td>{_esc(item.bid_location)}</td>"
                     f"<td>{_esc(item.match_type)}</td><td>{_esc(item.tender_doc_id)}({_esc(item.tender_doc_name)}) · {_esc(item.tender_location)}</td>"

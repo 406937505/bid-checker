@@ -12,6 +12,7 @@ import os
 import sys
 from typing import List, Optional
 
+from bid_checker._version import __version__
 from bid_checker.config import CheckConfig, IgnoreRules
 from bid_checker.engine import BidCheckEngine
 from bid_checker.reporter import render_html_report, render_markdown_report, write_json_report
@@ -26,7 +27,12 @@ def _load_tender_paragraphs(path: str) -> List[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bid_checker",
-        description="宁波联通标书本地离线查重系统命令行引擎（支持 .docx 与文字版 .pdf 跨格式查重，支持 2 份及以上）",
+        description=f"宁波联通标书本地离线查重系统 v{__version__} 命令行引擎（支持 .docx 与文字版 .pdf 跨格式查重，支持 2 份及以上）",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"LT-BidChecker {__version__}",
     )
     parser.add_argument(
         "files",
@@ -165,6 +171,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"（三方共同 {len(report.common_image_groups)} 组）｜"
         f"文档痕迹线索 {len(report.metadata_findings)} 项"
     )
+    for ps in report.pairwise_summaries:
+        full_str = (
+            f"{ps.full_text_similarity * 100:.1f}%"
+            if ps.full_text_similarity is not None
+            else "N/A"
+        )
+        text_str = f"{ps.text_dup_rate * 100:.1f}%" if ps.text_dup_rate is not None else "N/A"
+        warn_suffix = (
+            " [⚠ 几乎完全相同]"
+            if ps.full_text_similarity is not None and ps.full_text_similarity >= 0.95
+            else ""
+        )
+        print(
+            f"[bid-checker] 两两比对 {ps.doc_a_id}({ps.doc_a_name}) ↔ {ps.doc_b_id}({ps.doc_b_name}): "
+            f"全文一致性(含招标原文) {full_str}{warn_suffix} ｜ "
+            f"剔除招标后文字重复率 {text_str} ｜ 图片重复 {ps.image_match_groups} 组"
+        )
+    for w in report.warnings:
+        if "几乎完全相同" in w:
+            print(f"[bid-checker] {w}")
     if not report.ocr_enabled:
         print(f"[bid-checker] 提示: {report.ocr_status_message}")
     return 0

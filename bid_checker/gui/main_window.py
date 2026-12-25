@@ -49,9 +49,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bid_checker._version import __version__
 from bid_checker.config import CheckConfig, IgnoreRules
 from bid_checker.engine import filter_report_with_whitelist
-from bid_checker.gui.styles import APP_STYLESHEET, apply_app_font
+from bid_checker.gui.styles import APP_STYLESHEET, apply_app_font, apply_soft_shadow
 from bid_checker.gui.widgets import (
     ClickableThumbnailLabel,
     CollapsibleSection,
@@ -81,6 +82,12 @@ def _fmt_pct(val: Optional[float]) -> str:
     return f"{val * 100:.1f}%"
 
 
+def _fmt_full_pct(val: Optional[float]) -> str:
+    if val is None:
+        return "N/A（扫描件/空文本）"
+    return f"{val * 100:.1f}%"
+
+
 def _esc(text: str) -> str:
     return html_lib.escape(text or "")
 
@@ -95,29 +102,60 @@ def _render_highlighted_spans(segs: List[Tuple[str, bool]]) -> str:
     for txt, is_hl in segs:
         e = _esc(txt)
         if is_hl:
-            out.append(f"<span style='background-color:#fef08a;color:#0f172a;'>{e}</span>")
+            out.append(
+                f"<span style='background-color:#FFF3BF;color:#1F2937;"
+                f"border-radius:3px;padding:1px 2px;'>{e}</span>"
+            )
         else:
             out.append(e)
     return "".join(out)
 
 
-def _create_kpi_card(title: str, value: str, subtitle: str, style_name: str = "KpiCardPrimary") -> QFrame:
+def _create_kpi_card(
+    title: str,
+    value: str,
+    subtitle: str,
+    style_name: str = "KpiCardPrimary",
+    value_color: str = "#111827",
+    badge_text: str = "",
+    badge_tone: str = "neutral",
+) -> QFrame:
     card = QFrame()
     card.setObjectName(style_name)
-    lay = QVBoxLayout(card)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(3)
+    apply_soft_shadow(card, blur_radius=12, y_offset=2, alpha=12)
 
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 12, 14, 12)
+    lay.setSpacing(4)
+
+    top = QHBoxLayout()
+    top.setContentsMargins(0, 0, 0, 0)
+    top.setSpacing(6)
     lbl_t = QLabel(title)
-    lbl_t.setStyleSheet("color:#64748b;font-size:11px;font-weight:600;background:transparent;")
+    lbl_t.setStyleSheet("color:#6B7280;font-size:11px;font-weight:500;background:transparent;")
+    top.addWidget(lbl_t)
+    top.addStretch(1)
+
+    if badge_text:
+        tone_css = {
+            "danger": "background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;",
+            "warn": "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;",
+            "ok": "background:#ECFDF5;color:#166534;border:1px solid #BBF7D0;",
+            "primary": "background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;",
+        }.get(badge_tone, "background:#F3F4F6;color:#4B5563;border:1px solid #E5E7EB;")
+        b_lbl = QLabel(badge_text)
+        b_lbl.setStyleSheet(f"{tone_css}border-radius:9px;padding:1px 7px;font-size:10px;font-weight:600;")
+        top.addWidget(b_lbl)
+
+    lay.addLayout(top)
+
     lbl_v = QLabel(value)
-    lbl_v.setStyleSheet("color:#0f172a;font-size:20px;font-weight:700;background:transparent;")
+    lbl_v.setStyleSheet(f"color:{value_color};font-size:22px;font-weight:700;background:transparent;")
+    lay.addWidget(lbl_v)
+
     lbl_s = QLabel(subtitle)
     lbl_s.setWordWrap(True)
-    lbl_s.setStyleSheet("color:#64748b;font-size:11px;background:transparent;")
-
-    lay.addWidget(lbl_t)
-    lay.addWidget(lbl_v)
+    lbl_s.setStyleSheet("color:#6B7280;font-size:11px;background:transparent;")
     lay.addWidget(lbl_s)
     return card
 
@@ -181,34 +219,47 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # 1. 顶部深色页眉栏
+        # 1. 顶部浅色克制页眉栏
         outer.addWidget(self._build_header_bar())
 
         # 2. 主体左右分栏（左侧导入与控制区 + 右侧结果呈现区）
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setObjectName("MainSplitter")
         splitter.setHandleWidth(4)
         splitter.addWidget(self._build_left_sidebar())
         splitter.addWidget(self._build_right_area())
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([355, 1025])
+        splitter.setSizes([350, 1090])
         outer.addWidget(splitter, 1)
 
     def _build_header_bar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("HeaderBar")
-        bar.setFixedHeight(60)
+        bar.setFixedHeight(54)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(18, 8, 18, 8)
-        lay.setSpacing(10)
+        lay.setContentsMargins(20, 6, 20, 6)
+        lay.setSpacing(8)
 
         title_col = QVBoxLayout()
-        title_col.setSpacing(1)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
+
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
         t_lbl = QLabel("宁波联通标书本地离线查重系统")
         t_lbl.setObjectName("AppTitle")
+        ver_lbl = QLabel(f"v{__version__}")
+        ver_lbl.setObjectName("VersionPill")
+        ver_lbl.setToolTip(f"LT-BidChecker v{__version__}")
+        title_row.addWidget(t_lbl)
+        title_row.addWidget(ver_lbl)
+        title_row.addStretch(1)
+
         s_lbl = QLabel("纯本地离线 · Word/PDF 跨格式查重 · 证书 OCR 编号比对 · 招标基准片段级排除")
         s_lbl.setObjectName("AppSubtitle")
-        title_col.addWidget(t_lbl)
+        title_col.addLayout(title_row)
         title_col.addWidget(s_lbl)
         lay.addLayout(title_col)
 
@@ -216,24 +267,36 @@ class MainWindow(QMainWindow):
 
         self.mode_pill = QLabel("待导入文件")
         self.mode_pill.setObjectName("ModePill")
+        self.mode_pill.setFixedHeight(26)
+        self.mode_pill.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.mode_pill)
 
         self.ocr_pill = QLabel("检测 OCR…")
         self.ocr_pill.setObjectName("OcrPillOn")
+        self.ocr_pill.setFixedHeight(26)
+        self.ocr_pill.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.ocr_pill)
+
+        divider = QFrame()
+        divider.setFixedSize(1, 18)
+        divider.setStyleSheet("QFrame { background-color:#E5E7EB; }")
+        lay.addWidget(divider)
 
         self.whitelist_btn = QPushButton("白名单 (0)")
         self.whitelist_btn.setObjectName("HeaderBtn")
+        self.whitelist_btn.setFixedHeight(26)
         self.whitelist_btn.clicked.connect(self._open_whitelist_dialog)
         lay.addWidget(self.whitelist_btn)
 
-        self.export_html_btn = QPushButton("导出 HTML 报告")
+        self.export_html_btn = QPushButton("导出 HTML")
         self.export_html_btn.setObjectName("HeaderBtn")
+        self.export_html_btn.setFixedHeight(26)
         self.export_html_btn.clicked.connect(self._on_export_html_clicked)
         lay.addWidget(self.export_html_btn)
 
         self.export_md_btn = QPushButton("导出 Markdown")
         self.export_md_btn.setObjectName("HeaderBtn")
+        self.export_md_btn.setFixedHeight(26)
         self.export_md_btn.clicked.connect(self._on_export_markdown_clicked)
         lay.addWidget(self.export_md_btn)
 
@@ -243,31 +306,33 @@ class MainWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setMinimumWidth(320)
-        scroll.setMaximumWidth(420)
+        scroll.setMaximumWidth(400)
 
         panel = QWidget()
+        panel.setObjectName("LeftSidebarPanel")
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(12, 12, 10, 12)
-        lay.setSpacing(10)
+        lay.setContentsMargins(16, 14, 10, 16)
+        lay.setSpacing(12)
 
-        # (1) 投标文件导入位（主蓝色边框）
+        # (1) 投标文件导入位（白卡细边框 + 主色点与必选小标签）
         self.bid_drop_zone = FileDropZone(
             role="bid",
-            title="一、参检投标文件（必选，≥2 份）",
-            subtitle="支持 .docx 与文字版 .pdf 跨格式查重，份数不设上限。",
-            hint_text="拖拽多份投标文件到此处，或点击下方按钮选择",
+            title="参检投标文件",
+            subtitle="至少 2 份，支持 .docx 与文字版 .pdf 跨格式查重，份数不设上限。",
+            hint_text="拖拽多份投标文件到此处，或点击选择",
         )
         self.bid_drop_zone.files_changed.connect(self._on_files_changed)
         self.bid_drop_zone.invalid_files_dropped.connect(self._on_invalid_files_dropped)
         lay.addWidget(self.bid_drop_zone)
 
-        # (2) 招标文件 / 基准文件独立导入位（暖琥珀虚线框明确区分）
+        # (2) 招标文件 / 基准文件独立导入位（白卡细边框 + 琥珀色点与排除基准标签）
         self.tender_drop_zone = FileDropZone(
             role="tender",
-            title="二、招标文件 / 基准文件（可选 · 可多份）",
-            subtitle="可导入主招标文件、答疑澄清与补遗；独立作排除基准，不算投标方、不进入两两矩阵。",
-            hint_text="拖拽招标文件 / 答疑补遗到此处（按片段级与单图排除）",
+            title="招标基准文件",
+            subtitle="可选多份（主招标文件、答疑补遗）；仅作排除基准，不入两两矩阵。",
+            hint_text="拖拽招标文件 / 答疑补遗到此处（按片段与单图排除）",
         )
         self.tender_drop_zone.files_changed.connect(self._on_files_changed)
         self.tender_drop_zone.invalid_files_dropped.connect(self._on_invalid_files_dropped)
@@ -276,7 +341,7 @@ class MainWindow(QMainWindow):
         # (3) 高级忽略与参数配置（默认折叠）
         self.settings_collapse = CollapsibleSection("查重参数与忽略选项（可选）", expanded=False)
         form = QFormLayout()
-        form.setSpacing(6)
+        form.setSpacing(8)
 
         self.ignore_company_input = QLineEdit()
         self.ignore_company_input.setPlaceholderText("多个公司名用逗号分隔，如：华科建设,启航工程")
@@ -305,10 +370,12 @@ class MainWindow(QMainWindow):
         # (4) 主操作按钮与进度提示
         self.start_btn = QPushButton("开始离线查重")
         self.start_btn.setObjectName("PrimaryBtn")
+        self.start_btn.setMinimumHeight(40)
         self.start_btn.clicked.connect(self.start_check)
         lay.addWidget(self.start_btn)
 
         sample_btn = QPushButton("载入内置测试样本（3 份标书 + 1 份招标基准）")
+        sample_btn.setMinimumHeight(34)
         sample_btn.clicked.connect(self._on_load_builtin_samples)
         lay.addWidget(sample_btn)
 
@@ -320,7 +387,7 @@ class MainWindow(QMainWindow):
 
         self.status_lbl = QLabel("就绪：请导入至少 2 份投标文件后点击「开始离线查重」。")
         self.status_lbl.setWordWrap(True)
-        self.status_lbl.setStyleSheet("color:#475569;font-size:11px;padding:2px;")
+        self.status_lbl.setStyleSheet("color:#6B7280;font-size:11px;padding:2px 2px;background:transparent;")
         lay.addWidget(self.status_lbl)
 
         lay.addStretch(1)
@@ -329,19 +396,20 @@ class MainWindow(QMainWindow):
 
     def _build_right_area(self) -> QWidget:
         right = QWidget()
+        right.setObjectName("RightAreaPanel")
         lay = QVBoxLayout(right)
-        lay.setContentsMargins(8, 12, 14, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(8, 12, 18, 14)
+        lay.setSpacing(10)
 
         # 告警/错误横幅（默认隐藏）
         self.alert_frame = QFrame()
         self.alert_frame.setObjectName("WarningBanner")
         self.alert_frame.setVisible(False)
         alert_lay = QVBoxLayout(self.alert_frame)
-        alert_lay.setContentsMargins(12, 8, 12, 8)
+        alert_lay.setContentsMargins(14, 10, 14, 10)
         self.alert_lbl = QLabel()
         self.alert_lbl.setWordWrap(True)
-        self.alert_lbl.setStyleSheet("color:#78350f;font-size:12px;background:transparent;")
+        self.alert_lbl.setStyleSheet("color:#92400E;font-size:12px;background:transparent;")
         alert_lay.addWidget(self.alert_lbl)
         lay.addWidget(self.alert_frame)
 
@@ -354,21 +422,35 @@ class MainWindow(QMainWindow):
 
     def _build_empty_state_page(self) -> QWidget:
         page = QFrame()
-        page.setStyleSheet("QFrame { background:#ffffff; border:1px solid #dbe2ec; border-radius:10px; }")
+        page.setStyleSheet("QFrame { background:#FFFFFF; border:1px solid #E5E7EB; border-radius:10px; }")
+        apply_soft_shadow(page, blur_radius=14, y_offset=2, alpha=12)
         lay = QVBoxLayout(page)
         lay.setAlignment(Qt.AlignCenter)
-        lay.setSpacing(12)
+        lay.setContentsMargins(40, 40, 40, 40)
+        lay.setSpacing(14)
+
+        badge = QLabel(f"纯本地离线 · v{__version__}")
+        badge.setStyleSheet(
+            "background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;border-radius:11px;"
+            "padding:3px 12px;font-size:11px;font-weight:600;"
+        )
+        badge.setAlignment(Qt.AlignCenter)
+        badge_wrap = QHBoxLayout()
+        badge_wrap.addStretch(1)
+        badge_wrap.addWidget(badge)
+        badge_wrap.addStretch(1)
+        lay.addLayout(badge_wrap)
 
         t = QLabel("欢迎使用宁波联通标书本地离线查重系统")
-        t.setStyleSheet("font-size:20px;font-weight:700;color:#0f172a;border:none;")
+        t.setStyleSheet("font-size:19px;font-weight:700;color:#111827;border:none;background:transparent;")
         t.setAlignment(Qt.AlignCenter)
         desc = QLabel(
             "1. 在左侧「参检投标文件」区拖入 2 份或以上标书（支持 .docx 与文字版 .pdf 跨格式比对）。\n"
-            "2. 可选在「招标文件 / 基准文件」区导入主招标文件与答疑补遗，系统将按片段级与单图排除招标原文。\n"
+            "2. 可选在「招标基准文件」区导入主招标文件与答疑补遗，系统将按片段级与单图排除招标原文。\n"
             "3. 导入 2 份自动进入双份左右对照；导入 3 份及以上自动生成两两相似度矩阵与三方共同重复清单。\n"
             "4. 内置离线证书 OCR 自动提取证书编号并跨文件比对，发现相同编号立即标为高风险。"
         )
-        desc.setStyleSheet("font-size:13px;color:#475569;line-height:1.8;border:none;")
+        desc.setStyleSheet("font-size:13px;color:#4B5563;line-height:1.9;border:none;background:transparent;")
         desc.setAlignment(Qt.AlignLeft)
         lay.addWidget(t)
         lay.addWidget(desc)
@@ -389,38 +471,68 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
 
         body = QWidget()
-        body.setStyleSheet("background:#ffffff;")
+        body.setObjectName("TabBodyWhite")
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(14, 14, 14, 18)
-        lay.setSpacing(14)
+        lay.setContentsMargins(16, 14, 16, 18)
+        lay.setSpacing(12)
 
-        # KPI 网格容器
+        # KPI 两行均衡布局容器（上行 4 卡 + 下行 3 卡等宽铺满，无留白缺口）
         self.kpi_container = QWidget()
-        self.kpi_grid = QGridLayout(self.kpi_container)
-        self.kpi_grid.setContentsMargins(0, 0, 0, 0)
-        self.kpi_grid.setSpacing(10)
+        self.kpi_layout = QVBoxLayout(self.kpi_container)
+        self.kpi_layout.setContentsMargins(0, 0, 0, 0)
+        self.kpi_layout.setSpacing(10)
         lay.addWidget(self.kpi_container)
+
+        # 全文一致性 >=95% 高度雷同内联警告条（默认隐藏，融入浅色红条风格）
+        self.identical_callout = QFrame()
+        self.identical_callout.setObjectName("ErrorBanner")
+        self.identical_callout.setVisible(False)
+        ic_lay = QHBoxLayout(self.identical_callout)
+        ic_lay.setContentsMargins(14, 10, 14, 10)
+        self.identical_callout_lbl = QLabel()
+        self.identical_callout_lbl.setWordWrap(True)
+        self.identical_callout_lbl.setStyleSheet(
+            "color:#991B1B;font-size:12px;font-weight:600;background:transparent;"
+        )
+        ic_lay.addWidget(self.identical_callout_lbl)
+        lay.addWidget(self.identical_callout)
 
         # 双份核对快速提示卡 / 多份两两矩阵区
         self.matrix_section_title = QLabel("两两相似度矩阵（点击非对角线单元格可跳转该两份对照）")
-        self.matrix_section_title.setStyleSheet("font-size:14px;font-weight:700;color:#0f172a;")
+        self.matrix_section_title.setStyleSheet(
+            "font-size:14px;font-weight:600;color:#111827;background:transparent;"
+        )
         lay.addWidget(self.matrix_section_title)
 
         matrix_row = QHBoxLayout()
-        matrix_row.setSpacing(12)
+        matrix_row.setSpacing(14)
 
         left_m = QVBoxLayout()
-        left_m.addWidget(QLabel("<b>两两文字重复率矩阵</b>（仅计有效正文，已排目录/页眉/招标原文）"))
+        left_m.setSpacing(6)
+        left_m_lbl = QLabel(
+            "<b style='color:#111827;'>两两文字重复率矩阵（剔除招标原文后）</b>"
+            " <span style='color:#6B7280;font-size:11px;'>仅计有效正文，已排目录/页眉/招标原文</span>"
+        )
+        left_m_lbl.setStyleSheet("background:transparent;")
+        left_m.addWidget(left_m_lbl)
         self.text_matrix_table = QTableWidget()
         self.text_matrix_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.text_matrix_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.text_matrix_table.setMinimumHeight(145)
         self.text_matrix_table.cellClicked.connect(self._on_matrix_cell_clicked)
         left_m.addWidget(self.text_matrix_table)
 
         right_m = QVBoxLayout()
-        right_m.addWidget(QLabel("<b>两两图片重复组数矩阵</b>（按重复图片组计数）"))
+        right_m.setSpacing(6)
+        right_m_lbl = QLabel(
+            "<b style='color:#111827;'>两两图片重复组数矩阵</b>"
+            " <span style='color:#6B7280;font-size:11px;'>按重复图片组计数</span>"
+        )
+        right_m_lbl.setStyleSheet("background:transparent;")
+        right_m.addWidget(right_m_lbl)
         self.image_matrix_table = QTableWidget()
         self.image_matrix_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.image_matrix_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.image_matrix_table.setMinimumHeight(145)
         self.image_matrix_table.cellClicked.connect(self._on_image_matrix_cell_clicked)
         right_m.addWidget(self.image_matrix_table)
@@ -429,12 +541,45 @@ class MainWindow(QMainWindow):
         matrix_row.addLayout(right_m, 1)
         lay.addLayout(matrix_row)
 
-        # 参检文件清单表
-        lay.addWidget(QLabel("<b>参检投标文件概况</b>"))
+        # 独立全文一致性矩阵（含招标原文，与剔除招标原文后的文字重复率严格区分）
+        full_mat_box = QVBoxLayout()
+        full_mat_box.setSpacing(6)
+        self.full_text_matrix_lbl = QLabel(
+            "<b style='color:#111827;'>两两全文一致性矩阵（含招标原文）</b>"
+            " <span style='color:#6B7280;font-size:11px;'>不受招标排除与用户白名单影响 · ≥95% 高危警示</span>"
+        )
+        self.full_text_matrix_lbl.setStyleSheet("background:transparent;")
+        full_mat_box.addWidget(self.full_text_matrix_lbl)
+        self.full_text_matrix_table = QTableWidget()
+        self.full_text_matrix_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.full_text_matrix_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.full_text_matrix_table.setMinimumHeight(120)
+        full_mat_box.addWidget(self.full_text_matrix_table)
+        lay.addLayout(full_mat_box)
+
+        # 参检文件清单表（含全文段落数 / 参与查重段落数 / 招标已排除段落数）
+        docs_box = QVBoxLayout()
+        docs_box.setSpacing(6)
+        docs_hdr = QLabel(
+            "<b style='color:#111827;'>参检投标文件概况</b>"
+            " <span style='color:#6B7280;font-size:11px;'>含重复率分母段落计数</span>"
+        )
+        docs_hdr.setStyleSheet("background:transparent;")
+        docs_box.addWidget(docs_hdr)
         self.docs_table = QTableWidget()
         self.docs_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.docs_table.setMinimumHeight(120)
-        lay.addWidget(self.docs_table)
+        docs_box.addWidget(self.docs_table)
+
+        self.docs_count_note_lbl = QLabel(
+            "口径说明：全文段落数 = 抽取的正文段落总数（不含章节标题与页眉页脚，含目录/短文本/招标排除等被忽略段）；"
+            "参与查重段落数 = 实际进入两两文字查重及重复率分母的有效段落数；"
+            "招标已排除段落数 = 因与招标基准一致被整段排除的段落数（混合段落保留查重及覆盖率不足 70% 整段保留查重不计入）。"
+        )
+        self.docs_count_note_lbl.setWordWrap(True)
+        self.docs_count_note_lbl.setStyleSheet("color:#6B7280;font-size:11px;background:transparent;")
+        docs_box.addWidget(self.docs_count_note_lbl)
+        lay.addLayout(docs_box)
 
         # 概览页内嵌默认折叠的「与招标文件一致，已排除」快速审计面板
         self.tender_collapse_overview = CollapsibleSection(
@@ -452,20 +597,25 @@ class MainWindow(QMainWindow):
 
     def _build_text_tab(self) -> QWidget:
         page = QWidget()
-        page.setStyleSheet("background:#ffffff;")
+        page.setObjectName("TabBodyWhite")
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(16, 14, 16, 16)
+        lay.setSpacing(10)
 
         # 筛选条
         bar = QHBoxLayout()
-        bar.addWidget(QLabel("查看范围："))
+        bar.setSpacing(8)
+        scope_lbl = QLabel("查看范围：")
+        scope_lbl.setStyleSheet("color:#4B5563;font-size:12px;font-weight:500;background:transparent;")
+        bar.addWidget(scope_lbl)
         self.text_pair_filter = QComboBox()
         self.text_pair_filter.setMinimumWidth(260)
         self.text_pair_filter.currentIndexChanged.connect(self._refresh_text_match_list)
         bar.addWidget(self.text_pair_filter)
 
-        bar.addWidget(QLabel("类型："))
+        type_lbl = QLabel("类型：")
+        type_lbl.setStyleSheet("color:#4B5563;font-size:12px;font-weight:500;background:transparent;")
+        bar.addWidget(type_lbl)
         self.text_type_filter = QComboBox()
         self.text_type_filter.addItems(["全部重复", "完全重复", "近似重复"])
         self.text_type_filter.currentIndexChanged.connect(self._refresh_text_match_list)
@@ -482,6 +632,8 @@ class MainWindow(QMainWindow):
         # 左右分割：左列表 + 右对照高亮详情
         split = QSplitter(Qt.Horizontal)
         self.text_match_list = QListWidget()
+        self.text_match_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.text_match_list.setWordWrap(True)
         self.text_match_list.setMinimumWidth(280)
         self.text_match_list.currentRowChanged.connect(self._on_text_entry_selected)
         split.addWidget(self.text_match_list)
@@ -489,10 +641,10 @@ class MainWindow(QMainWindow):
         self.text_compare_browser = QTextBrowser()
         self.text_compare_browser.setOpenExternalLinks(False)
         self.text_compare_browser.setStyleSheet(
-            "QTextBrowser { background:#fcfdff; border:1px solid #dbe2ec; border-radius:6px; padding:8px; }"
+            "QTextBrowser { background:#F9FAFB; border:1px solid #E5E7EB; border-radius:8px; padding:10px; }"
         )
         split.addWidget(self.text_compare_browser)
-        split.setSizes([320, 660])
+        split.setSizes([320, 680])
         lay.addWidget(split, 1)
         return page
 
@@ -502,9 +654,9 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
 
         self.image_groups_container = QWidget()
-        self.image_groups_container.setStyleSheet("background:#ffffff;")
+        self.image_groups_container.setObjectName("TabBodyWhite")
         self.image_groups_layout = QVBoxLayout(self.image_groups_container)
-        self.image_groups_layout.setContentsMargins(14, 14, 14, 18)
+        self.image_groups_layout.setContentsMargins(18, 16, 18, 20)
         self.image_groups_layout.setSpacing(14)
         self.image_groups_layout.addStretch(1)
 
@@ -513,17 +665,23 @@ class MainWindow(QMainWindow):
 
     def _build_metadata_tab(self) -> QWidget:
         page = QWidget()
-        page.setStyleSheet("background:#ffffff;")
+        page.setObjectName("TabBodyWhite")
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(10)
+        lay.setContentsMargins(18, 16, 18, 18)
+        lay.setSpacing(12)
 
-        lay.addWidget(QLabel("<b>检出的文档痕迹雷同线索</b>"))
+        f_hdr = QLabel("检出的文档痕迹雷同线索")
+        f_hdr.setStyleSheet("font-size:13px;font-weight:600;color:#111827;background:transparent;")
+        lay.addWidget(f_hdr)
         self.metadata_findings_list = QListWidget()
+        self.metadata_findings_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.metadata_findings_list.setWordWrap(True)
         self.metadata_findings_list.setMaximumHeight(160)
         lay.addWidget(self.metadata_findings_list)
 
-        lay.addWidget(QLabel("<b>参检文件元数据明细表</b>"))
+        m_hdr = QLabel("参检文件元数据明细表")
+        m_hdr.setStyleSheet("font-size:13px;font-weight:600;color:#111827;background:transparent;")
+        lay.addWidget(m_hdr)
         self.metadata_table = QTableWidget()
         self.metadata_table.setEditTriggers(QTableWidget.NoEditTriggers)
         lay.addWidget(self.metadata_table, 1)
@@ -535,17 +693,18 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
 
         page = QWidget()
-        page.setStyleSheet("background:#ffffff;")
+        page.setObjectName("TabBodyWhite")
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(14, 14, 14, 18)
-        lay.setSpacing(12)
+        lay.setContentsMargins(18, 16, 18, 20)
+        lay.setSpacing(14)
 
         self.tender_audit_summary_lbl = QLabel(
-            "未导入招标基准文件。若需排除投标文件中引用的招标原文与招标附图，请在左侧「招标文件/基准文件」区导入。"
+            "未导入招标基准文件。若需排除投标文件中引用的招标原文与招标附图，请在左侧「招标基准文件」区导入。"
         )
         self.tender_audit_summary_lbl.setWordWrap(True)
         self.tender_audit_summary_lbl.setStyleSheet(
-            "background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px;color:#78350f;font-size:12px;"
+            "background:#FFFBEB;border:1px solid #FDE68A;border-left:3px solid #D97706;"
+            "border-radius:8px;padding:12px 14px;color:#92400E;font-size:12px;"
         )
         lay.addWidget(self.tender_audit_summary_lbl)
 
@@ -738,7 +897,7 @@ class MainWindow(QMainWindow):
     def _show_error_banner(self, text: str) -> None:
         self.warning_banner_text = text
         self.alert_frame.setObjectName("ErrorBanner")
-        self.alert_lbl.setStyleSheet("color:#991b1b;font-size:12px;font-weight:600;background:transparent;")
+        self.alert_lbl.setStyleSheet("color:#991B1B;font-size:12px;font-weight:600;background:transparent;")
         self.alert_lbl.setText(text)
         self.alert_frame.style().unpolish(self.alert_frame)
         self.alert_frame.style().polish(self.alert_frame)
@@ -747,7 +906,7 @@ class MainWindow(QMainWindow):
     def _show_warning_banner(self, text: str) -> None:
         self.warning_banner_text = text
         self.alert_frame.setObjectName("WarningBanner")
-        self.alert_lbl.setStyleSheet("color:#78350f;font-size:12px;background:transparent;")
+        self.alert_lbl.setStyleSheet("color:#92400E;font-size:12px;background:transparent;")
         self.alert_lbl.setText(text)
         self.alert_frame.style().unpolish(self.alert_frame)
         self.alert_frame.style().polish(self.alert_frame)
@@ -853,15 +1012,15 @@ class MainWindow(QMainWindow):
             self.mode_pill.setText(f"多份矩阵 + 三方共同重复（{len(report.documents)} 份）")
         self._update_ocr_pill(report.ocr_enabled, report.ocr_status_message)
 
-        # 告警条（扫描版 PDF / OCR 降级等）
+        # 告警条（扫描版 PDF / 高度雷同 >=95% / OCR 降级等）
         if report.warnings:
             self.warning_banner_text = "\n".join(report.warnings)
-            has_scan = any("扫描版" in w for w in report.warnings)
-            self.alert_frame.setObjectName("ErrorBanner" if has_scan else "WarningBanner")
+            has_critical = any(("扫描版" in w or "几乎完全相同" in w) for w in report.warnings)
+            self.alert_frame.setObjectName("ErrorBanner" if has_critical else "WarningBanner")
             self.alert_lbl.setStyleSheet(
-                "color:#991b1b;font-size:12px;font-weight:600;background:transparent;"
-                if has_scan
-                else "color:#78350f;font-size:12px;background:transparent;"
+                "color:#991B1B;font-size:12px;font-weight:600;background:transparent;"
+                if has_critical
+                else "color:#92400E;font-size:12px;background:transparent;"
             )
             self.alert_lbl.setText(self.warning_banner_text)
             self.alert_frame.style().unpolish(self.alert_frame)
@@ -890,62 +1049,146 @@ class MainWindow(QMainWindow):
             self.tabs.setTabText(4, "招标已排除审计")
 
     def _render_overview_tab(self, report: CheckReport) -> None:
-        # 清空旧 KPI
-        while self.kpi_grid.count():
-            item = self.kpi_grid.takeAt(0)
+        # 清空旧 KPI 行容器
+        while self.kpi_layout.count():
+            item = self.kpi_layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
+            elif item.layout() is not None:
+                sub_lay = item.layout()
+                while sub_lay.count():
+                    sub_item = sub_lay.takeAt(0)
+                    if sub_item.widget() is not None:
+                        sub_item.widget().deleteLater()
 
         valid_rates = [ps.text_dup_rate for ps in report.pairwise_summaries if ps.text_dup_rate is not None]
         max_rate = max(valid_rates) if valid_rates else None
+        full_pairs = [
+            (ps.full_text_similarity, f"{ps.doc_a_id}↔{ps.doc_b_id}")
+            for ps in report.pairwise_summaries
+            if ps.full_text_similarity is not None
+        ]
+        max_full_sim: Optional[float] = None
+        max_full_pair_label = ""
+        if full_pairs:
+            max_full_sim, max_full_pair_label = max(full_pairs, key=lambda x: x[0])
         matched_certs = sorted({c for g in report.all_image_groups for c in g.matched_cert_numbers})
         te = report.tender_exclusion
 
-        cards: List[QFrame] = [
+        is_nearly_identical = max_full_sim is not None and max_full_sim >= 0.95
+        full_kpi_title = (
+            "全文一致性（含招标原文）"
+            if report.mode == "pair"
+            else "最高全文一致性（含招标原文）"
+        )
+        if is_nearly_identical:
+            full_kpi_sub = f"高危雷同（{max_full_pair_label}），与剔除招标后重复率严格分开"
+        elif report.mode == "pair":
+            full_kpi_sub = "含招标原文，不受招标排除与白名单影响"
+        else:
+            full_kpi_sub = (
+                f"最高对：{max_full_pair_label}（含招标原文，详见下方矩阵）"
+                if max_full_pair_label
+                else "含招标原文，不受招标排除与白名单影响"
+            )
+
+        # 内联 >=95% 高度雷同警告条（融入新浅色警告条风格）
+        identical_warnings = [w for w in report.warnings if "几乎完全相同" in w]
+        if identical_warnings:
+            self.identical_callout_lbl.setText("\n".join(identical_warnings))
+            self.identical_callout.setVisible(True)
+        else:
+            self.identical_callout.setVisible(False)
+
+        row1_cards: List[QFrame] = [
             _create_kpi_card(
                 "参检投标文件",
                 f"{len(report.documents)} 份",
                 "双份核对模式" if report.mode == "pair" else "多份矩阵 + 三方共同重复",
                 "KpiCardPrimary",
+                value_color="#111827",
+                badge_text="双份" if report.mode == "pair" else "多份联查",
+                badge_tone="primary",
             ),
             _create_kpi_card(
-                "最高两两文字重复率",
-                _fmt_pct(max_rate),
-                "文字与图片严格分开计分",
-                "KpiCardDanger" if (max_rate or 0) >= 0.30 else "KpiCardWarn",
+                full_kpi_title,
+                f"⚠ {_fmt_full_pct(max_full_sim)}" if is_nearly_identical else _fmt_full_pct(max_full_sim),
+                full_kpi_sub,
+                "KpiCardDanger" if is_nearly_identical else "KpiCard",
+                value_color="#B91C1C" if is_nearly_identical else "#111827",
+                badge_text="≥95% 雷同" if is_nearly_identical else ("偏高" if (max_full_sim or 0.0) >= 0.70 else ""),
+                badge_tone="danger" if is_nearly_identical else "warn",
             ),
+            _create_kpi_card(
+                "最高文字重复率（剔除招标后）",
+                _fmt_pct(max_rate),
+                "仅计有效正文，与全文一致性严格分开",
+                "KpiCardDanger" if (max_rate or 0) >= 0.40 else "KpiCard",
+                value_color="#B91C1C" if (max_rate or 0) >= 0.40 else ("#92400E" if (max_rate or 0) >= 0.25 else "#111827"),
+                badge_text="高风险" if (max_rate or 0) >= 0.40 else ("关注" if (max_rate or 0) >= 0.25 else ""),
+                badge_tone="danger" if (max_rate or 0) >= 0.40 else "warn",
+            ),
+            _create_kpi_card(
+                "招标一致已排除",
+                f"{te.excluded_text_segment_count} 处 / {te.excluded_image_count} 图" if te.enabled else "未导入",
+                (
+                    f"整段排除 {te.full_excluded_paragraph_count} 段 · 混合段保留 {te.partial_paragraph_count} 段"
+                    if te.enabled
+                    else "可在左侧导入招标基准文件"
+                ),
+                "KpiCardOk" if te.enabled else "KpiCard",
+                value_color="#111827",
+                badge_text="已启用" if te.enabled else "未启用",
+                badge_tone="ok" if te.enabled else "neutral",
+            ),
+        ]
+
+        row2_cards: List[QFrame] = [
             _create_kpi_card(
                 "文字重复组（跨 ≥2 份）",
                 f"{len(report.all_text_groups)} 组",
                 f"三方共同重复 {len(report.common_text_groups)} 组" if len(report.documents) >= 3 else "含完全重复与近似重复",
-                "KpiCardWarn",
+                "KpiCard",
+                value_color="#111827",
+                badge_text=f"三方 {len(report.common_text_groups)}" if len(report.common_text_groups) > 0 else "",
+                badge_tone="warn",
             ),
             _create_kpi_card(
                 "图片重复组（跨 ≥2 份）",
                 f"{len(report.all_image_groups)} 组",
                 (f"命中证书号：{', '.join(matched_certs[:2])}" if matched_certs else "含原图/缩放压缩/裁剪复用"),
-                "KpiCardDanger" if report.all_image_groups else "KpiCardOk",
+                "KpiCardDanger" if matched_certs else "KpiCard",
+                value_color="#B91C1C" if matched_certs else "#111827",
+                badge_text="证书命中" if matched_certs else ("有重复" if report.all_image_groups else "无重复"),
+                badge_tone="danger" if matched_certs else ("warn" if report.all_image_groups else "ok"),
             ),
             _create_kpi_card(
                 "文档痕迹雷同线索",
                 f"{len(report.metadata_findings)} 项",
                 "作者、修改人、模板、创建时间",
-                "KpiCardWarn" if report.metadata_findings else "KpiCardOk",
-            ),
-            _create_kpi_card(
-                "招标一致已排除",
-                f"{te.excluded_text_segment_count} 处 / {te.excluded_image_count} 图" if te.enabled else "未导入招标基准",
-                (
-                    f"共排除 {te.excluded_text_char_count} 字，混合段保留 {te.partial_paragraph_count} 段"
-                    if te.enabled
-                    else "可在左侧独立导入位添加招标文件"
-                ),
-                "KpiCardOk" if te.enabled else "KpiCardPrimary",
+                "KpiCard",
+                value_color="#111827",
+                badge_text="待核查" if report.metadata_findings else "正常",
+                badge_tone="warn" if report.metadata_findings else "ok",
             ),
         ]
-        for idx, card in enumerate(cards):
-            self.kpi_grid.addWidget(card, idx // 3, idx % 3)
+
+        r1_wrap = QWidget()
+        r1_lay = QHBoxLayout(r1_wrap)
+        r1_lay.setContentsMargins(0, 0, 0, 0)
+        r1_lay.setSpacing(12)
+        for card in row1_cards:
+            r1_lay.addWidget(card, 1)
+        self.kpi_layout.addWidget(r1_wrap)
+
+        r2_wrap = QWidget()
+        r2_lay = QHBoxLayout(r2_wrap)
+        r2_lay.setContentsMargins(0, 0, 0, 0)
+        r2_lay.setSpacing(12)
+        for card in row2_cards:
+            r2_lay.addWidget(card, 1)
+        self.kpi_layout.addWidget(r2_wrap)
 
         # 矩阵标题按份数自动切换文案
         if report.mode == "pair":
@@ -955,7 +1198,7 @@ class MainWindow(QMainWindow):
                 f"两两相似度矩阵（{len(report.documents)} 份自动联查 · 点击任意交叉单元格跳转该两份对照）"
             )
 
-        # 填充两张独立矩阵表（仅投标文件，绝不包含招标基准）
+        # 填充三张独立矩阵表（仅投标文件，绝不包含招标基准）
         docs = report.documents
         n = len(docs)
 
@@ -974,9 +1217,10 @@ class MainWindow(QMainWindow):
         col_headers = [_short_doc_label(d.doc_id, d.file_name) for d in docs]
         row_headers = [_short_row_label(d.doc_id, d.file_name) for d in docs]
         row_h = 34
-        mat_h = 46 + n * row_h + 6
+        hdr_h = 44
+        mat_h = hdr_h + n * row_h + 4
 
-        for tbl in (self.text_matrix_table, self.image_matrix_table):
+        for tbl in (self.text_matrix_table, self.image_matrix_table, self.full_text_matrix_table):
             tbl.clear()
             tbl.setRowCount(n)
             tbl.setColumnCount(n)
@@ -986,40 +1230,36 @@ class MainWindow(QMainWindow):
                 tbl.horizontalHeaderItem(idx_d).setToolTip(f"{d.doc_id} {d.file_name}")
                 tbl.verticalHeaderItem(idx_d).setToolTip(f"{d.doc_id} {d.file_name}")
             tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            tbl.horizontalHeader().setFixedHeight(hdr_h)
             tbl.verticalHeader().setDefaultSectionSize(row_h)
-            tbl.setFixedHeight(min(260, mat_h))
+            tbl.setFixedHeight(min(300, mat_h))
 
         for r, da in enumerate(docs):
             for c, db in enumerate(docs):
                 if r == c:
-                    t_item = QTableWidgetItem("—")
-                    t_item.setTextAlignment(Qt.AlignCenter)
-                    t_item.setBackground(QBrush(QColor("#f8fafc")))
-                    t_item.setForeground(QBrush(QColor("#94a3b8")))
-                    self.text_matrix_table.setItem(r, c, t_item)
-
-                    i_item = QTableWidgetItem("—")
-                    i_item.setTextAlignment(Qt.AlignCenter)
-                    i_item.setBackground(QBrush(QColor("#f8fafc")))
-                    i_item.setForeground(QBrush(QColor("#94a3b8")))
-                    self.image_matrix_table.setItem(r, c, i_item)
+                    for tbl in (self.text_matrix_table, self.image_matrix_table, self.full_text_matrix_table):
+                        diag = QTableWidgetItem("—")
+                        diag.setTextAlignment(Qt.AlignCenter)
+                        diag.setBackground(QBrush(QColor("#F9FAFB")))
+                        diag.setForeground(QBrush(QColor("#9CA3AF")))
+                        tbl.setItem(r, c, diag)
                 else:
                     rate = report.text_matrix.get((da.doc_id, db.doc_id))
                     t_item = QTableWidgetItem(_fmt_pct(rate))
                     t_item.setTextAlignment(Qt.AlignCenter)
                     t_item.setData(Qt.UserRole, (da.doc_id, db.doc_id))
                     if rate is None:
-                        t_item.setBackground(QBrush(QColor("#f3f4f6")))
-                        t_item.setForeground(QBrush(QColor("#6b7280")))
+                        t_item.setBackground(QBrush(QColor("#F3F4F6")))
+                        t_item.setForeground(QBrush(QColor("#6B7280")))
                     elif rate >= 0.40:
-                        t_item.setBackground(QBrush(QColor("#fde8e8")))
-                        t_item.setForeground(QBrush(QColor("#b91c1c")))
+                        t_item.setBackground(QBrush(QColor("#FDECEC")))
+                        t_item.setForeground(QBrush(QColor("#B42318")))
                     elif rate >= 0.20:
-                        t_item.setBackground(QBrush(QColor("#fef3c7")))
-                        t_item.setForeground(QBrush(QColor("#b45309")))
+                        t_item.setBackground(QBrush(QColor("#FEF6E7")))
+                        t_item.setForeground(QBrush(QColor("#9A5B13")))
                     elif rate > 0:
-                        t_item.setBackground(QBrush(QColor("#eff6ff")))
-                        t_item.setForeground(QBrush(QColor("#1d4ed8")))
+                        t_item.setBackground(QBrush(QColor("#F3F6FA")))
+                        t_item.setForeground(QBrush(QColor("#2F4B7C")))
                     self.text_matrix_table.setItem(r, c, t_item)
 
                     cnt = report.image_pair_matrix.get((da.doc_id, db.doc_id), 0)
@@ -1027,19 +1267,59 @@ class MainWindow(QMainWindow):
                     i_item.setTextAlignment(Qt.AlignCenter)
                     i_item.setData(Qt.UserRole, (da.doc_id, db.doc_id))
                     if cnt >= 2:
-                        i_item.setBackground(QBrush(QColor("#fde8e8")))
-                        i_item.setForeground(QBrush(QColor("#b91c1c")))
+                        i_item.setBackground(QBrush(QColor("#FDECEC")))
+                        i_item.setForeground(QBrush(QColor("#B42318")))
                     elif cnt == 1:
-                        i_item.setBackground(QBrush(QColor("#fef3c7")))
-                        i_item.setForeground(QBrush(QColor("#b45309")))
+                        i_item.setBackground(QBrush(QColor("#FEF6E7")))
+                        i_item.setForeground(QBrush(QColor("#9A5B13")))
+                    else:
+                        i_item.setForeground(QBrush(QColor("#6B7280")))
                     self.image_matrix_table.setItem(r, c, i_item)
 
-        # 参检文件概况表
+                    f_sim = report.full_text_matrix.get((da.doc_id, db.doc_id))
+                    f_txt = (
+                        f"⚠ {_fmt_full_pct(f_sim)}（几乎完全相同）"
+                        if f_sim is not None and f_sim >= 0.95
+                        else _fmt_full_pct(f_sim)
+                    )
+                    f_item = QTableWidgetItem(f_txt)
+                    f_item.setTextAlignment(Qt.AlignCenter)
+                    f_item.setToolTip(
+                        "全文一致性（含招标原文，字符 5-gram 多重集 Dice），与剔除招标原文后的文字重复率严格分开"
+                    )
+                    if f_sim is None:
+                        f_item.setBackground(QBrush(QColor("#F3F4F6")))
+                        f_item.setForeground(QBrush(QColor("#6B7280")))
+                    elif f_sim >= 0.95:
+                        f_item.setBackground(QBrush(QColor("#FADAD8")))
+                        f_item.setForeground(QBrush(QColor("#991B1B")))
+                        font = f_item.font()
+                        font.setBold(True)
+                        f_item.setFont(font)
+                    elif f_sim >= 0.70:
+                        f_item.setBackground(QBrush(QColor("#FEF6E7")))
+                        f_item.setForeground(QBrush(QColor("#9A5B13")))
+                    elif f_sim > 0:
+                        f_item.setBackground(QBrush(QColor("#F3F6FA")))
+                        f_item.setForeground(QBrush(QColor("#2F4B7C")))
+                    self.full_text_matrix_table.setItem(r, c, f_item)
+
+        # 参检文件概况表（直接读取 DocumentData 明确属性，展示全文/参与查重/招标已排除三项段落计数）
         self.docs_table.clear()
         self.docs_table.setRowCount(len(docs))
-        self.docs_table.setColumnCount(6)
+        self.docs_table.setColumnCount(9)
         self.docs_table.setHorizontalHeaderLabels(
-            ["编号", "文件名", "格式", "页数", "有效正文 / 图片", "文字层状态"]
+            [
+                "编号",
+                "文件名",
+                "格式",
+                "页数",
+                "全文段落数",
+                "参与查重段落数",
+                "招标已排除段落数",
+                "有效字数 / 图片",
+                "文字层状态",
+            ]
         )
         for idx, d in enumerate(docs):
             pages_str = str(d.page_count) if d.page_count is not None else "Word(流式)"
@@ -1049,19 +1329,28 @@ class MainWindow(QMainWindow):
                 d.file_name,
                 f".{d.file_type}",
                 pages_str,
-                f"{len(d.active_text_blocks)} 段({d.active_char_count} 字) / {len(d.active_images)} 图",
+                f"{d.total_paragraph_count} 段",
+                f"{d.active_paragraph_count} 段",
+                f"{d.tender_excluded_paragraph_count} 段",
+                f"{d.active_char_count} 字 / {len(d.active_images)} 图",
                 status_str,
             ]
             for col, val in enumerate(row_vals):
                 cell = QTableWidgetItem(val)
-                if col == 5 and d.is_scanned_pdf:
-                    cell.setForeground(QBrush(QColor("#dc2626")))
+                if col in (0, 2, 3, 4, 5, 6, 8):
+                    cell.setTextAlignment(Qt.AlignCenter)
+                if col == 6 and d.tender_excluded_paragraph_count > 0:
+                    cell.setForeground(QBrush(QColor("#92400E")))
+                if col == 8:
+                    cell.setForeground(QBrush(QColor("#B91C1C" if d.is_scanned_pdf else "#166534")))
                 self.docs_table.setItem(idx, col, cell)
-        self.docs_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.docs_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.docs_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.docs_table.verticalHeader().setDefaultSectionSize(30)
-        self.docs_table.setFixedHeight(min(240, 34 + len(docs) * 30 + 6))
+        hdr = self.docs_table.horizontalHeader()
+        hdr.setSectionResizeMode(QHeaderView.Stretch)
+        for compact_col in (0, 2, 3, 4, 5, 6):
+            hdr.setSectionResizeMode(compact_col, QHeaderView.ResizeToContents)
+        self.docs_table.verticalHeader().setVisible(False)
+        self.docs_table.verticalHeader().setDefaultSectionSize(31)
+        self.docs_table.setFixedHeight(min(260, 36 + len(docs) * 31 + 4))
 
         # 概览页内嵌默认折叠的「与招标文件一致，已排除」区块
         if te.enabled:
@@ -1073,14 +1362,21 @@ class MainWindow(QMainWindow):
             self.tender_collapse_overview.setVisible(True)
             rows_data: List[List[str]] = []
             for tx in te.excluded_text_items:
+                if tx.retained_full_paragraph:
+                    ex_note = (
+                        f"命中 {tx.excluded_char_len} 字（覆盖率不足 {tx.coverage_ratio * 100:.1f}%，整段保留查重）"
+                    )
+                elif tx.is_partial_paragraph:
+                    ex_note = f"排除 {tx.excluded_char_len} 字（剩余 {tx.remaining_char_len} 字保留查重）"
+                else:
+                    ex_note = f"排除 {tx.excluded_char_len} 字（整段排除）"
                 rows_data.append(
                     [
                         "文字片段",
                         f"{tx.bid_doc_id} ({tx.bid_doc_name})",
                         tx.bid_location,
                         f"{tx.tender_doc_id} · {tx.tender_location}",
-                        f"排除 {tx.excluded_char_len} 字"
-                        + (f"（剩余 {tx.remaining_char_len} 字保留查重）" if tx.is_partial_paragraph else "（整段排除）"),
+                        ex_note,
                     ]
                 )
             for imx in te.excluded_image_items:
@@ -1233,21 +1529,36 @@ class MainWindow(QMainWindow):
             for blk in g.blocks:
                 _, segs_cur = highlight_common_spans(ref_text, blk.check_raw_text)
                 note = (
-                    f"<span style='background:#dbeafe;color:#1d4ed8;padding:1px 6px;border-radius:4px;font-size:11px;'>"
+                    f" <span style='background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+                    f"padding:1px 7px;border-radius:9px;font-size:11px;font-weight:500;'>"
                     f"混合段已剔除招标 {blk.tender_excluded_chars} 字</span>"
                     if blk.tender_excluded_chars > 0
                     else ""
                 )
                 rows_html.append(
-                    f"<div style='border:1px solid #dbe2ec;border-radius:8px;padding:10px;margin-bottom:10px;background:#ffffff;'>"
-                    f"<div style='font-weight:700;color:#1d4ed8;margin-bottom:6px;'>"
-                    f"{_esc(blk.doc_id)} ({_esc(blk.doc_name)}) · {_esc(blk.location)} {note}</div>"
-                    f"<div style='line-height:1.8;font-size:13px;'>{_render_highlighted_spans(segs_cur)}</div>"
+                    f"<div style='border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;"
+                    f"margin-bottom:12px;background:#FFFFFF;'>"
+                    f"<div style='font-weight:600;color:#2F4B7C;font-size:12px;margin-bottom:8px;'>"
+                    f"{_esc(blk.doc_id)} ({_esc(blk.doc_name)}) · <span style='color:#6B7280;font-weight:400;'>"
+                    f"{_esc(blk.location)}</span>{note}</div>"
+                    f"<div style='line-height:1.85;font-size:13px;color:#1F2937;'>{_render_highlighted_spans(segs_cur)}</div>"
                     f"</div>"
                 )
+            type_css = (
+                "background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;"
+                if g.match_type == "完全重复"
+                else "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;"
+            )
             html_doc = (
-                f"<div style='font-family:sans-serif;'>"
-                f"<h3 style='margin:0 0 8px 0;color:#0f172a;'>[{_esc(g.group_id)}] {_esc(g.match_type)}（涉及 {len(g.doc_ids)} 份，平均相似度 {g.avg_similarity * 100:.1f}%）</h3>"
+                f"<div style='padding:4px;'>"
+                f"<div style='margin-bottom:12px;'>"
+                f"<span style='{type_css}padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600;'>"
+                f"{_esc(g.match_type)}</span> "
+                f"<span style='background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+                f"padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600;'>"
+                f"涉及 {len(g.doc_ids)} 份 · 平均相似度 {g.avg_similarity * 100:.1f}%</span> "
+                f"<span style='color:#6B7280;font-size:12px;margin-left:4px;'>[{_esc(g.group_id)}]</span>"
+                f"</div>"
                 f"{''.join(rows_html)}</div>"
             )
             self.text_compare_browser.setHtml(html_doc)
@@ -1257,31 +1568,43 @@ class MainWindow(QMainWindow):
             bb: TextBlock = tm.block_b
             segs_a, segs_b = highlight_common_spans(ba.check_raw_text, bb.check_raw_text)
             t_lbl = "完全重复" if tm.match_type == "exact" else "近似重复"
-            badge_bg = "#fee2e2;color:#b91c1c" if tm.match_type == "exact" else "#fef3c7;color:#b45309"
+            badge_css = (
+                "background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;"
+                if tm.match_type == "exact"
+                else "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;"
+            )
             note_a = (
-                f" <span style='background:#dbeafe;color:#1d4ed8;padding:1px 5px;border-radius:4px;font-size:11px;'>混合段已剔除招标{ba.tender_excluded_chars}字</span>"
+                f" <span style='background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+                f"padding:1px 6px;border-radius:9px;font-size:11px;'>混合段已剔除招标{ba.tender_excluded_chars}字</span>"
                 if ba.tender_excluded_chars > 0
                 else ""
             )
             note_b = (
-                f" <span style='background:#dbeafe;color:#1d4ed8;padding:1px 5px;border-radius:4px;font-size:11px;'>混合段已剔除招标{bb.tender_excluded_chars}字</span>"
+                f" <span style='background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+                f"padding:1px 6px;border-radius:9px;font-size:11px;'>混合段已剔除招标{bb.tender_excluded_chars}字</span>"
                 if bb.tender_excluded_chars > 0
                 else ""
             )
             html_doc = (
-                f"<div style='font-family:sans-serif;'>"
-                f"<div style='margin-bottom:10px;'>"
-                f"<span style='background:{badge_bg};padding:3px 8px;border-radius:4px;font-weight:700;'>{t_lbl}</span> "
-                f"<b>相似度：{tm.similarity * 100:.1f}%</b> ｜ <span style='color:#64748b;'>{_esc(tm.detail)}</span></div>"
-                f"<table width='100%' cellspacing='0' cellpadding='10' style='border-collapse:collapse;'>"
+                f"<div style='padding:4px;'>"
+                f"<div style='margin-bottom:12px;'>"
+                f"<span style='{badge_css}padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600;'>{t_lbl}</span> "
+                f"<span style='background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+                f"padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600;'>相似度 {tm.similarity * 100:.1f}%</span> "
+                f"<span style='color:#6B7280;font-size:12px;margin-left:6px;'>{_esc(tm.detail)}</span></div>"
+                f"<table width='100%' cellspacing='8' cellpadding='14' style='border-collapse:separate;'>"
                 f"<tr>"
-                f"<td width='50%' valign='top' style='border:1px solid #cbd5e1;background:#ffffff;'>"
-                f"<div style='color:#1d4ed8;font-weight:700;margin-bottom:6px;'>{_esc(ba.doc_id)} ({_esc(ba.doc_name)})<br>{_esc(ba.location)}{note_a}</div>"
-                f"<div style='line-height:1.85;font-size:13px;'>{_render_highlighted_spans(segs_a)}</div>"
+                f"<td width='50%' valign='top' style='border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;'>"
+                f"<div style='color:#2F4B7C;font-weight:600;font-size:12px;margin-bottom:8px;'>"
+                f"{_esc(ba.doc_id)} ({_esc(ba.doc_name)})<br>"
+                f"<span style='color:#6B7280;font-weight:400;'>{_esc(ba.location)}</span>{note_a}</div>"
+                f"<div style='line-height:1.85;font-size:13px;color:#1F2937;'>{_render_highlighted_spans(segs_a)}</div>"
                 f"</td>"
-                f"<td width='50%' valign='top' style='border:1px solid #cbd5e1;background:#ffffff;'>"
-                f"<div style='color:#1d4ed8;font-weight:700;margin-bottom:6px;'>{_esc(bb.doc_id)} ({_esc(bb.doc_name)})<br>{_esc(bb.location)}{note_b}</div>"
-                f"<div style='line-height:1.85;font-size:13px;'>{_render_highlighted_spans(segs_b)}</div>"
+                f"<td width='50%' valign='top' style='border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;'>"
+                f"<div style='color:#2F4B7C;font-weight:600;font-size:12px;margin-bottom:8px;'>"
+                f"{_esc(bb.doc_id)} ({_esc(bb.doc_name)})<br>"
+                f"<span style='color:#6B7280;font-weight:400;'>{_esc(bb.location)}</span>{note_b}</div>"
+                f"<div style='line-height:1.85;font-size:13px;color:#1F2937;'>{_render_highlighted_spans(segs_b)}</div>"
                 f"</td>"
                 f"</tr></table></div>"
             )
@@ -1348,32 +1671,42 @@ class MainWindow(QMainWindow):
     def _build_image_group_card(self, group: ImageDuplicateGroup, ocr_enabled: bool) -> QFrame:
         card = QFrame()
         card.setObjectName("GroupCard")
+        apply_soft_shadow(card, blur_radius=12, y_offset=2, alpha=12)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
 
         # 组标题行
         head = QHBoxLayout()
+        head.setSpacing(8)
         risk_color = (
-            "background:#fee2e2;color:#b91c1c;"
+            "background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;"
             if "高风险" in group.risk_level
-            else ("background:#fef3c7;color:#b45309;" if "中风险" in group.risk_level else "background:#dbeafe;color:#1d4ed8;")
+            else (
+                "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;"
+                if "中风险" in group.risk_level
+                else "background:#EEF2F7;color:#2F4B7C;border:1px solid #D3DEEC;"
+            )
         )
-        risk_lbl = QLabel(f" {group.risk_level} ")
-        risk_lbl.setStyleSheet(f"{risk_color}border-radius:4px;padding:2px 8px;font-weight:700;font-size:12px;")
+        risk_lbl = QLabel(group.risk_level)
+        risk_lbl.setStyleSheet(
+            f"{risk_color}border-radius:10px;padding:2px 9px;font-weight:600;font-size:11px;"
+        )
         head.addWidget(risk_lbl)
 
         title_lbl = QLabel(
-            f"<b>[{group.group_id}] {' / '.join(group.match_types)}</b>"
-            f" ｜ 涉及 {len(group.doc_ids)} 份 ｜ 相似度 {group.min_similarity * 100:.1f}% ~ {group.max_similarity * 100:.1f}%"
+            f"<b style='color:#111827;'>[{group.group_id}] {' / '.join(group.match_types)}</b>"
+            f" <span style='color:#6B7280;'>· 涉及 {len(group.doc_ids)} 份 · "
+            f"相似度 {group.min_similarity * 100:.1f}% ~ {group.max_similarity * 100:.1f}%</span>"
         )
         title_lbl.setStyleSheet("font-size:13px;background:transparent;")
         head.addWidget(title_lbl)
 
         if len(group.doc_ids) >= 3:
-            c_lbl = QLabel(f" {len(group.doc_ids)}方共同重复 ")
+            c_lbl = QLabel(f"{len(group.doc_ids)}方共同重复")
             c_lbl.setStyleSheet(
-                "background:#dc2626;color:#ffffff;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;"
+                "background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;"
+                "border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;"
             )
             head.addWidget(c_lbl)
 
@@ -1388,7 +1721,7 @@ class MainWindow(QMainWindow):
         # 风险说明 + OCR 证书编号醒目标注
         reason_lbl = QLabel(f"风险判定：{group.risk_reason}")
         reason_lbl.setWordWrap(True)
-        reason_lbl.setStyleSheet("color:#475569;font-size:12px;background:transparent;")
+        reason_lbl.setStyleSheet("color:#4B5563;font-size:12px;background:transparent;")
         lay.addWidget(reason_lbl)
 
         if group.matched_cert_numbers:
@@ -1396,14 +1729,15 @@ class MainWindow(QMainWindow):
                 f"OCR 证书编号高风险匹配：{', '.join(group.matched_cert_numbers)}"
             )
             cert_bar.setStyleSheet(
-                "background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;border-radius:5px;"
-                "padding:5px 10px;font-size:12px;font-weight:700;"
+                "background:#FEF2F2;color:#991B1B;border:1px solid #FECACA;border-left:3px solid #DC2626;"
+                "border-radius:7px;padding:7px 12px;font-size:12px;font-weight:600;"
             )
             lay.addWidget(cert_bar)
         elif not ocr_enabled:
             degrade_bar = QLabel("证书 OCR 未启用（当前仅通过视觉特征完成比对，未抽取证书编号）")
             degrade_bar.setStyleSheet(
-                "background:#fffbeb;color:#92400e;border:1px solid #fcd34d;border-radius:5px;padding:4px 8px;font-size:11px;"
+                "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;border-left:3px solid #D97706;"
+                "border-radius:7px;padding:6px 10px;font-size:11px;"
             )
             lay.addWidget(degrade_bar)
 
@@ -1414,13 +1748,13 @@ class MainWindow(QMainWindow):
             tile = QFrame()
             tile.setObjectName("ImgTileCard")
             t_lay = QVBoxLayout(tile)
-            t_lay.setContentsMargins(8, 8, 8, 8)
-            t_lay.setSpacing(5)
+            t_lay.setContentsMargins(10, 10, 10, 10)
+            t_lay.setSpacing(6)
 
             thumb = ClickableThumbnailLabel()
             thumb.setFixedHeight(165)
             thumb.setMinimumWidth(210)
-            thumb.setStyleSheet("background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;")
+            thumb.setStyleSheet("background:#F8F9FB;border:1px solid #ECEEF2;border-radius:6px;")
             thumb.setToolTip("点击查看大图与 OCR 识别原文")
             pm = pixmap_from_bytes(im.raw_bytes)
             if not pm.isNull():
@@ -1433,25 +1767,27 @@ class MainWindow(QMainWindow):
             t_lay.addWidget(thumb)
 
             meta_lines = [
-                f"<b>{im.doc_id} {im.doc_name}</b>",
-                f"<span style='color:#475569;'>{im.location}</span>",
-                f"<span style='color:#64748b;'>{im.image_id} · {im.width}×{im.height} {im.img_format}</span>",
+                f"<b style='color:#111827;'>{im.doc_id} {im.doc_name}</b>",
+                f"<span style='color:#4B5563;'>{im.location}</span>",
+                f"<span style='color:#6B7280;'>{im.image_id} · {im.width}×{im.height} {im.img_format}</span>",
             ]
             if im.cert_numbers:
                 meta_lines.append(
-                    f"<span style='color:#dc2626;font-weight:700;'>编号：{', '.join(im.cert_numbers)}</span>"
+                    f"<span style='color:#B91C1C;font-weight:600;'>编号：{', '.join(im.cert_numbers)}</span>"
                 )
                 if im.cert_company:
-                    meta_lines.append(f"<span style='color:#334155;'>单位：{im.cert_company}</span>")
+                    meta_lines.append(f"<span style='color:#374151;'>单位：{im.cert_company}</span>")
                 if im.cert_expiry:
-                    meta_lines.append(f"<span style='color:#334155;'>有效期至：{im.cert_expiry}</span>")
+                    meta_lines.append(f"<span style='color:#374151;'>有效期至：{im.cert_expiry}</span>")
             meta_lbl = QLabel("<br>".join(meta_lines))
             meta_lbl.setWordWrap(True)
             meta_lbl.setStyleSheet("font-size:11px;background:transparent;")
             t_lay.addWidget(meta_lbl)
 
             tile_btns = QHBoxLayout()
+            tile_btns.setSpacing(6)
             view_btn = QPushButton("查看大图")
+            view_btn.setObjectName("SubtleSmallBtn")
             view_btn.clicked.connect(
                 lambda _=False, image_obj=im, ocr_on=ocr_enabled: self._open_image_lightbox(image_obj, ocr_on)
             )
@@ -1510,6 +1846,7 @@ class MainWindow(QMainWindow):
             for c, val in enumerate(vals):
                 self.metadata_table.setItem(r, c, QTableWidgetItem(val))
         self.metadata_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.metadata_table.verticalHeader().setDefaultSectionSize(34)
 
     # ------------------------------------------------------------------
     # Tab 5：与招标文件一致，已排除（折叠审计清单）
@@ -1545,11 +1882,14 @@ class MainWindow(QMainWindow):
             ["投标文件", "投标定位", "排除类型", "对应招标定位", "排除字数", "剩余查重字数", "排除片段摘录"]
         )
         for r, item in enumerate(te.excluded_text_items):
-            rem_str = (
-                f"{item.remaining_char_len} 字（保留查重）"
-                if item.is_partial_paragraph
-                else f"{item.remaining_char_len} 字（整段排除）"
-            )
+            if item.retained_full_paragraph:
+                rem_str = (
+                    f"{item.remaining_char_len} 字（覆盖率不足 {item.coverage_ratio * 100:.1f}%，整段保留查重）"
+                )
+            elif item.is_partial_paragraph:
+                rem_str = f"{item.remaining_char_len} 字（保留查重）"
+            else:
+                rem_str = f"{item.remaining_char_len} 字（整段排除）"
             vals = [
                 f"{item.bid_doc_id} ({item.bid_doc_name})",
                 item.bid_location,
@@ -1561,10 +1901,11 @@ class MainWindow(QMainWindow):
             ]
             for c, val in enumerate(vals):
                 cell = QTableWidgetItem(val)
-                if c == 5 and item.is_partial_paragraph:
-                    cell.setForeground(QBrush(QColor("#1d4ed8")))
+                if c == 5 and (item.is_partial_paragraph or item.retained_full_paragraph):
+                    cell.setForeground(QBrush(QColor("#2F4B7C")))
                 self.tender_text_table.setItem(r, c, cell)
         self.tender_text_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tender_text_table.verticalHeader().setDefaultSectionSize(32)
 
         self.tender_img_collapse.set_title(
             f"与招标文件一致，已排除图片（共 {te.excluded_image_count} 张，点击展开审计）"
@@ -1587,6 +1928,7 @@ class MainWindow(QMainWindow):
             for c, val in enumerate(vals):
                 self.tender_img_table.setItem(r, c, QTableWidgetItem(val))
         self.tender_img_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tender_img_table.verticalHeader().setDefaultSectionSize(32)
 
     # ------------------------------------------------------------------
     # 报告导出（HTML 含缩略图 + Markdown）

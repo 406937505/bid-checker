@@ -24,6 +24,9 @@ class IgnoreRules:
     tender_bridge_max_gap_chars: int = 4
     tender_sentence_containment_threshold: float = 0.80
     tender_sentence_trigram_threshold: float = 0.65
+    # 整段排除最小招标覆盖率门槛（区间并集覆盖规范化字数 / 段落规范化总字数）
+    # 低于该覆盖率时即使剔除后剩余不足 min_paragraph_chars 也不得整段排除，防止吞掉投标方自有/抄袭内容
+    tender_full_exclude_min_coverage: float = 0.70
 
     # 图片忽略项
     min_image_width: int = 80
@@ -46,6 +49,10 @@ class CheckConfig:
     near_min_common_ngrams: int = 18
     near_min_common_trigrams: int = 10
     near_min_score: float = 0.35
+
+    # 全文一致性（含招标原文，字符 n-gram 多重集 Dice 系数）参数
+    full_text_ngram_size: int = 5
+    full_text_warn_threshold: float = 0.95
 
     # 图片查重参数（三级匹配：精确哈希 -> 感知哈希+结构相关性 -> 局部特征RANSAC+重叠NCC）
     phash_max_distance: int = 10

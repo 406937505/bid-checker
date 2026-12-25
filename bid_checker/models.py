@@ -55,6 +55,7 @@ class TextBlock:
     ignored_reason: Optional[str] = None
     remaining_raw_text: Optional[str] = None
     tender_excluded_chars: int = 0
+    excluded_by_tender: bool = False
 
     @property
     def is_ignored(self) -> bool:
@@ -127,6 +128,21 @@ class DocumentData:
     @property
     def active_char_count(self) -> int:
         return sum(b.char_len for b in self.active_text_blocks)
+
+    @property
+    def total_paragraph_count(self) -> int:
+        """全文段落数：抽取出的正文段落总数（不含章节标题与页眉页脚，含目录/短文本/招标排除/白名单等被忽略段）。"""
+        return sum(1 for b in self.text_blocks if not b.is_heading)
+
+    @property
+    def active_paragraph_count(self) -> int:
+        """参与查重段落数：实际进入两两文字查重及重复率分母的有效段落数（等于 len(active_text_blocks)）。"""
+        return len(self.active_text_blocks)
+
+    @property
+    def tender_excluded_paragraph_count(self) -> int:
+        """招标已排除段落数：因与招标基准一致而被整段排除的段落数（不含片段级保留查重的混合段及低覆盖整段保留段）。"""
+        return sum(1 for b in self.text_blocks if b.excluded_by_tender)
 
 
 @dataclass
@@ -212,6 +228,7 @@ class PairwiseSummary:
     text_matches: List[TextMatchPair] = field(default_factory=list)
     image_matches: List[ImageMatchPair] = field(default_factory=list)
     note: str = ""
+    full_text_similarity: Optional[float] = None  # 全文一致性（含招标原文，字符 n-gram 多重集 Dice；扫描件/空文档为 None）
 
 
 @dataclass
@@ -243,6 +260,8 @@ class ExcludedTextItem:
     is_partial_paragraph: bool = False
     remaining_char_len: int = 0
     detail: str = ""
+    retained_full_paragraph: bool = False  # 覆盖率不足门槛（<70%），整段保留参与查重
+    coverage_ratio: float = 0.0  # 本段被招标片段覆盖的规范化字符比例（区间并集）
 
 
 @dataclass
@@ -294,6 +313,22 @@ class TenderExclusionSummary:
     def partial_paragraph_count(self) -> int:
         return len({item.bid_block_id for item in self.excluded_text_items if item.is_partial_paragraph})
 
+    @property
+    def full_excluded_paragraph_count(self) -> int:
+        """因与招标基准一致被整段排除的去重段落数（不含混合段落与低覆盖整段保留段落）。"""
+        return len(
+            {
+                item.bid_block_id
+                for item in self.excluded_text_items
+                if not item.is_partial_paragraph and not item.retained_full_paragraph
+            }
+        )
+
+    @property
+    def retained_low_coverage_paragraph_count(self) -> int:
+        """命中招标片段但因覆盖率不足门槛而整段保留参与查重的去重段落数。"""
+        return len({item.bid_block_id for item in self.excluded_text_items if item.retained_full_paragraph})
+
 
 @dataclass
 class CheckReport:
@@ -316,3 +351,4 @@ class CheckReport:
     ignore_summary: Dict[str, object]
     warnings: List[str] = field(default_factory=list)
     tender_exclusion: TenderExclusionSummary = field(default_factory=TenderExclusionSummary)
+    full_text_matrix: Dict[Tuple[str, str], Optional[float]] = field(default_factory=dict)

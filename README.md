@@ -6,11 +6,12 @@
 
 核心能力一览：
 
-- **PySide6 中文桌面端**（独立模块 `bid_checker/gui/`，核心引擎完全解耦；2 份自动双份核对，3 份及以上自动矩阵 + 三方共同重复；独立招标基准导入位支持片段级文字与单图排除）；
+- **PySide6 中文桌面端**（独立模块 `bid_checker/gui/`，核心引擎完全解耦；2 份自动双份核对，3 份及以上自动矩阵 + 三方共同重复；独立招标基准导入位支持片段级文字与单图排除，整段排除需满足 **≥70% 覆盖率门槛** 防误吞）；
+- **全文一致性（含招标原文）独立指标与高度雷同告警**（v1.0.0 内置：在招标排除之前采用字符 5-gram 多重集 Dice 计算两两全文一致性，与「剔除招标原文后的文字重复率」严格分开展示；当任一对全文一致性 ≥95% 时在界面、Markdown/HTML 报告与 CLI 中触发红色醒目警告，并在总览清晰披露每份文件的**全文段落数 / 参与查重段落数 / 招标已排除段落数**）；
 - **内置离线证书 OCR**（`rapidocr-onnxruntime`，PP-OCRv4 ONNX 模型随程序打包分发，自动提取证书编号、获证单位、有效期并跨文件高风险匹配；不可用时显式降级，绝不伪造）；
 - **持久化用户白名单（隐私优先）**（标记忽略的段落/图片自动落盘至用户目录 `~/.bid-checker/whitelist.json`，软件重启后自动加载生效；**仅存 SHA-256 / pHash 哈希指纹与必要短标识，不存标书正文**；界面可单条恢复或一键清除全部持久化白名单）；
 - **离线 HTML / Markdown / JSON 报告导出**（HTML 含 Base64 图片缩略图并排、点击查看大图、公共片段高亮与默认折叠的招标排除审计清单）；
-- **Windows 单文件构建流水线**（`bid-checker.spec` + `.github/workflows/build-windows.yml`，在 `windows-latest` Python 3.12 上先跑全量测试，再打包无控制台黑框的单文件 `BidChecker.exe` 并上传 Artifact）。
+- **Windows 单文件构建流水线**（`bid-checker.spec` + `.github/workflows/build-windows.yml`，在 `windows-latest` Python 3.12 上先跑全量测试，再打包无控制台黑框的单文件 `LT-BidChecker1.0.exe` 并上传 Artifact）。
 
 ---
 
@@ -57,10 +58,11 @@ bid-checker/
 ├── samples/
 │   └── 埋入清单.md                 # 测试样本埋入项（P1–P7、T1–T3）说明（二进制样本按需生成，不入库）
 └── tests/
-    ├── test_bid_checker.py        # 原 11 项核心与招标排除回归测试
-    ├── test_ocr_rapidocr.py       # 5 项真实 RapidOCR 证书编号识别/匹配/降级测试
-    ├── test_gui_smoke.py          # 3 项 PySide6 无头（offscreen）冒烟与功能测试
-    └── test_whitelist_persistence.py  # 5 项白名单持久化、隐私边界与损坏容错测试
+    ├── test_bid_checker.py                # 原 11 项核心与招标排除回归测试
+    ├── test_ocr_rapidocr.py               # 5 项真实 RapidOCR 证书编号识别/匹配/降级测试
+    ├── test_gui_smoke.py                  # 3 项 PySide6 无头（offscreen）冒烟与功能测试
+    ├── test_whitelist_persistence.py      # 5 项白名单持久化、隐私边界与损坏容错测试
+    └── test_tender_exclusion_regression.py # 6 项招标覆盖率门槛、全文一致性与段落计数回归测试
 ```
 
 ---
@@ -89,16 +91,16 @@ bid-checker/
      - `BID_CHECKER_SKIP_GUI_TESTS=1`（对应手动触发界面中的 `skip_gui_tests` 开关）
      - `BID_CHECKER_SKIP_OCR_TESTS=1`（对应手动触发界面中的 `skip_ocr_tests` 开关）
    - 默认值均为 `false`（全量运行，包括 GUI 无头测试与真实 RapidOCR 测试）。
-5. 执行 `pyinstaller --clean --noconfirm bid-checker.spec` 打包单文件无黑框 `dist/BidChecker.exe`；
+5. 执行 `pyinstaller --clean --noconfirm bid-checker.spec` 打包单文件无黑框 `dist/LT-BidChecker1.0.exe`；
 6. 校验产物存在且体积正常，输出文件大小与 SHA-256 校验和到工作流 Summary；
-7. 使用 `actions/upload-artifact@v4` 上传构建产物，名称格式：`bid-checker-windows-v<版本号>-<YYYYMMDD>`（例如 `bid-checker-windows-v0.3.0-20261224`，默认保留 30 天）。
+7. 使用 `actions/upload-artifact@v4` 上传构建产物，名称格式：`bid-checker-windows-v<版本号>-<YYYYMMDD>`（例如 `bid-checker-windows-v1.0.0-20261225`，默认保留 30 天）。
 
 ### 3. 下载产物
 
 1. 进入已完成（绿色对勾）的 **Build Windows Executable** 运行记录；
 2. 滚动至页面底部的 **Artifacts** 区域；
 3. 点击 `bid-checker-windows-vX.Y.Z-YYYYMMDD` 下载压缩包；
-4. 本地解压后即得免安装单文件 `BidChecker.exe`。
+4. 本地解压后即得免安装单文件 `LT-BidChecker1.0.exe`。
 
 ### 4. Windows 本地命令行手动构建（可选）
 
@@ -110,14 +112,14 @@ python -m venv .venv
 .venv\Scripts\pyinstaller --clean --noconfirm bid-checker.spec
 ```
 
-构建完成后产物位于 `dist\BidChecker.exe`。
+构建完成后产物位于 `dist\LT-BidChecker1.0.exe`。
 
 ---
 
 ## 三、Windows 免安装版使用说明
 
 1. **双击即用，免安装免管理员权限**：
-   - 将下载解压得到的 `BidChecker.exe` 放到任意本地文件夹，直接双击启动（无黑色命令行窗口）。
+   - 将下载解压得到的 `LT-BidChecker1.0.exe` 放到任意本地文件夹，直接双击启动（无黑色命令行窗口）。
    - **关于首次运行提示**：由于 `.exe` 未购买商业代码签名证书，Windows Defender SmartScreen 首次可能弹出「Windows 已保护你的电脑」蓝色提示框；点击 **更多信息** → **仍要运行** 即可（也可先核对 GitHub Actions 页面公布的 SHA-256 校验值）。
    - **首次启动解包耗时**：单文件模式每次启动需将 Qt、OpenCV、ONNX Runtime 与 OCR 模型解压到系统临时目录，通常需等待 **3–8 秒**出现主窗口，属正常现象。
 2. **纯本地离线，文件绝不上传**：
@@ -126,7 +128,11 @@ python -m venv .venv
 3. **基本操作流程**：
    - 左侧蓝色区拖入或选择 **≥2 份参检投标文件**（支持 `.docx` 与文字版 `.pdf` 跨格式比对；2 份自动双份对照，3 份及以上自动矩阵 + 三方共同重复）；
    - 如需排除招标原文与招标附图，在左侧琥珀色区导入 **招标文件 / 答疑补遗**（可多份，不算投标方、不入两两矩阵）；
-   - 点击 **开始离线查重**，完成后可逐页查看文字高亮对照、图片缩略图并排（点击查看大图与 OCR 原文）、文档痕迹与默认折叠的「与招标文件一致，已排除」审计清单，并支持导出离线单文件 HTML 或 Markdown 报告。
+   - 点击 **开始离线查重**，完成后可逐页查看**全文一致性（含招标原文）**、**剔除招标后文字重复率**、每份文件的**全文段落数 / 参与查重段落数 / 招标已排除段落数**、文字高亮对照、图片缩略图并排（点击查看大图与 OCR 原文）、文档痕迹与默认折叠的「与招标文件一致，已排除」审计清单，并支持导出离线单文件 HTML 或 Markdown 报告。
+   - **关键指标与排除口径（v1.0.0）**：
+     - **全文一致性（含招标原文）**：在招标排除前对全部非目录、非页眉页脚段落做字符 5-gram 多重集 Dice 计算（保留重复段落计数；扫描件/空文档标 `N/A`），不受招标排除与用户白名单影响；任一对 ≥95% 时弹出红色高度雷同警告，防止两份几乎完全相同的标书因大量命中招标模板而被低重复率误导。
+     - **招标整段排除 70% 覆盖率门槛**：段落剔除招标片段后若剩余规范化字数 ≥ `min_paragraph_chars`，按混合段落剔除片段并保留剩余查重；若剩余 < `min_paragraph_chars`，仅当本段招标覆盖率（区间并集覆盖规范化字数 / 段落总长）≥ 70% 时才允许整段排除，低于 70% 则保留整段参与查重并在审计清单标注「覆盖率不足，整段保留查重」。
+     - **段落计数口径**：`全文段落数` = 抽取的正文段落总数（不含章节标题与页眉页脚，含目录/短文本/招标排除等被忽略段）；`参与查重段落数` = 实际进入两两文字查重及重复率分母的有效段落数；`招标已排除段落数` = 因招标基准一致而被整段排除的段落数（混合段落与低覆盖整段保留不计入）。
 4. **白名单持久化位置、隐私机制与清除方法**：
    - **配置文件位置**（通过 `pathlib.Path.home()` 跨平台自动定位）：
      - Windows：`C:\Users\<你的用户名>\.bid-checker\whitelist.json`
@@ -158,7 +164,7 @@ python -m venv .venv
 # 3. 生成/重建测试样本（samples/*.docx、.pdf 与埋入清单.md）
 .venv/bin/python scripts/generate_samples.py
 
-# 4. 运行全部自动化测试（共 24 项：原 19 项 + 5 项白名单持久化测试）
+# 4. 运行全部自动化测试（共 30 项：原 24 项 + 6 项招标覆盖率/全文一致性/段落计数回归测试）
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -174,7 +180,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 | **`rapidocr-onnxruntime` + `onnxruntime`** | 随包收集 `config.yaml` 与 3 个 PP-OCRv4 `.onnx` 模型（解压 15.4 MB）及 ONNX Runtime CPU 动态库 | 压缩后约 **35–50 MB** | 满足免安装离线证书编号识别的硬需求，不联网下载模型。**特意不排除 `sympy`/`mpmath`**，因为部分版本 `onnxruntime` 运行时可能按需导入，避免启动报 `ModuleNotFoundError`。 |
 | **`opencv-python`** | `requirements.txt` 统一仅安装 `opencv-python`（不与 `opencv-python-headless` 混装） | 压缩后约 **25–35 MB** | `rapidocr-onnxruntime==1.4.4` 声明依赖 `opencv-python`；若同环境混装 `opencv-python-headless`，Windows 下会互相覆盖 `cv2/` 文件导致打包异常。 |
 | **`PyMuPDF` (`pymupdf`/`fitz`) + `python-docx` + `Pillow` + `numpy` + `Shapely`** | 收集 `pymupdf` 原生库、`docx` 内置模板与 `shapely` GEOS 动态库 | 压缩后约 **35–50 MB** | 必需核心解析与几何校验依赖；漏收 `docx` 模板会导致打包后读写 Word 报错。 |
-| **单文件模式 (`--onefile`) 与 `upx=False`** | `bid-checker.spec` 生成单文件 `BidChecker.exe` 且关闭 UPX 压缩 | 最终单文件 `BidChecker.exe` 预计约 **140–210 MB**（视 Windows Python 3.12 依赖小版本而定） | 单文件便于非技术用户直接拷贝与双击分发；关闭 UPX 会比开启大 ~15–25%，但可显著降低 Windows 杀毒软件误报及 `onnxruntime`/Qt DLL 加载失败概率。 |
+| **单文件模式 (`--onefile`) 与 `upx=False`** | `bid-checker.spec` 生成单文件 `LT-BidChecker1.0.exe` 且关闭 UPX 压缩 | 最终单文件 `LT-BidChecker1.0.exe` 预计约 **140–210 MB**（视 Windows Python 3.12 依赖小版本而定） | 单文件便于非技术用户直接拷贝与双击分发；关闭 UPX 会比开启大 ~15–25%，但可显著降低 Windows 杀毒软件误报及 `onnxruntime`/Qt DLL 加载失败概率。 |
 
 ---
 
@@ -187,4 +193,4 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 5. **Windows 单文件 `.exe` 的启动解包与杀软误报风险**：
    - PyInstaller `--onefile` 每次双击启动会将内部文件解压至 `%TEMP%\_MEIxxxxxx`，存在约 3–8 秒冷启动延迟，且需本机临时盘至少有约 500 MB 剩余空间；
    - 未签名 `.exe` 可能触发 Windows Defender SmartScreen 或部分国产安全软件拦截，首次使用需放行；若实际部署中发现冷启动过慢或杀软误报严重，可将 `bid-checker.spec` 切换为 `--onedir` 绿色压缩包分发。
-6. **macOS 本地未执行实际 Windows `.exe` 打包验证**：当前在 macOS 上完成了代码、全部自动化测试、YAML 解析与 spec 语法自检；`BidChecker.exe` 的真实打包与运行需在推送后由 GitHub Actions `windows-latest` 首次运行验证并在 Windows 实体机双击抽测。
+6. **macOS 本地未执行实际 Windows `.exe` 打包验证**：当前在 macOS 上完成了代码、全部自动化测试、YAML 解析与 spec 语法自检；`LT-BidChecker1.0.exe` 的真实打包与运行需在推送后由 GitHub Actions `windows-latest` 首次运行验证并在 Windows 实体机双击抽测。

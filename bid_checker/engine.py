@@ -33,7 +33,9 @@ from bid_checker.ocr import OCRBackend, detect_default_ocr_backend
 from bid_checker.tender_excluder import TenderBaselineIndex
 from bid_checker.text_matcher import (
     apply_text_ignore_rules,
+    build_full_text_ngram_multiset,
     compare_text_documents,
+    compute_full_text_similarity_from_multisets,
     compute_pairwise_text_rates,
     group_text_matches,
 )
@@ -81,6 +83,7 @@ class BidCheckEngine:
 
         docs: List[DocumentData] = []
         doc_order: Dict[str, int] = {}
+        full_text_multisets: Dict[str, Optional[Dict[str, int]]] = {}
         feature_cache: Dict[str, _ImageFeatureCache] = {}
         text_ignore_totals: Dict[str, int] = defaultdict(int)
         image_ignore_totals: Dict[str, int] = defaultdict(int)
@@ -113,6 +116,13 @@ class BidCheckEngine:
             for k, v in t_stats.items():
                 text_ignore_totals[k] += v
 
+            # 在招标基准排除之前，基于未被招标排除改写的原始规范化段落构建全文 n-gram 多重集
+            full_text_multisets[doc_id] = build_full_text_ngram_multiset(
+                doc,
+                ignore_company_names=self.config.ignore.ignore_company_names,
+                n=self.config.full_text_ngram_size,
+            )
+
             if tender_index is not None:
                 ex_texts, ex_t_stats = tender_index.exclude_document_text(doc, self.config)
                 excluded_text_items.extend(ex_texts)
@@ -141,15 +151,19 @@ class BidCheckEngine:
                 f"当前证书图片仍通过图像哈希与局部特征完成视觉查重，但未抽取图中证书编号/有效期文字。"
             )
 
-        # 2. 两两比对（文字与图片严格分开计算）
+        # 2. 两两比对（文字与图片严格分开计算；全文一致性与剔除招标后文字重复率严格分开计算）
         all_text_matches: List[TextMatchPair] = []
         all_image_matches: List[ImageMatchPair] = []
         pairwise_summaries: List[PairwiseSummary] = []
         text_matrix: Dict[Tuple[str, str], Optional[float]] = {}
+        full_text_matrix: Dict[Tuple[str, str], Optional[float]] = {}
         image_pair_matrix: Dict[Tuple[str, str], int] = {}
 
         for d in docs:
             text_matrix[(d.doc_id, d.doc_id)] = None if d.is_scanned_pdf else 1.0
+            full_text_matrix[(d.doc_id, d.doc_id)] = (
+                None if not full_text_multisets.get(d.doc_id) else 1.0
+            )
             image_pair_matrix[(d.doc_id, d.doc_id)] = len(d.active_images)
 
         total_pairs = len(docs) * (len(docs) - 1) // 2
@@ -170,6 +184,19 @@ class BidCheckEngine:
                 sym_rate, cov_a, cov_b = compute_pairwise_text_rates(da, db, t_matches)
                 text_matrix[(da.doc_id, db.doc_id)] = sym_rate
                 text_matrix[(db.doc_id, da.doc_id)] = sym_rate
+
+                full_sim = compute_full_text_similarity_from_multisets(
+                    full_text_multisets.get(da.doc_id),  # type: ignore[arg-type]
+                    full_text_multisets.get(db.doc_id),  # type: ignore[arg-type]
+                )
+                full_text_matrix[(da.doc_id, db.doc_id)] = full_sim
+                full_text_matrix[(db.doc_id, da.doc_id)] = full_sim
+
+                if full_sim is not None and full_sim >= self.config.full_text_warn_threshold:
+                    warnings.append(
+                        f"【高度雷同警告】{da.file_name} 与 {db.file_name} 两份文件几乎完全相同（含招标原文部分），"
+                        f"全文一致性达 {full_sim * 100:.1f}%！请重点人工核查（即使剔除招标原文后文字重复条数较少）。"
+                    )
 
                 # 统计该文档对内按图对命中的去重图片组数
                 pair_img_groups = group_image_matches(i_matches, doc_order)
@@ -199,6 +226,7 @@ class BidCheckEngine:
                         text_matches=t_matches,
                         image_matches=i_matches,
                         note=note,
+                        full_text_similarity=full_sim,
                     )
                 )
 
@@ -227,6 +255,8 @@ class BidCheckEngine:
             "tender_baseline_files": [td.file_name for td in tender_exclusion.tender_documents],
             "tender_excluded_text_segments": tender_exclusion.excluded_text_segment_count,
             "tender_excluded_text_chars": tender_exclusion.excluded_text_char_count,
+            "tender_full_excluded_paragraphs": tender_exclusion.full_excluded_paragraph_count,
+            "tender_low_coverage_retained_paragraphs": tender_exclusion.retained_low_coverage_paragraph_count,
             "tender_excluded_images": tender_exclusion.excluded_image_count,
             "company_names_configured": list(self.config.ignore.ignore_company_names),
             "min_image_size": f"{self.config.ignore.min_image_width}x{self.config.ignore.min_image_height} (面积>={self.config.ignore.min_image_area})",
@@ -253,6 +283,7 @@ class BidCheckEngine:
             ignore_summary=ignore_summary,
             warnings=warnings,
             tender_exclusion=tender_exclusion,
+            full_text_matrix=full_text_matrix,
         )
 
 
@@ -399,6 +430,8 @@ def filter_report_with_whitelist(
                 text_matches=kept_t_matches,
                 image_matches=kept_i_matches,
                 note=ps.note,
+                # 白名单不应改变全文一致性（全文一致性包含全部原文）
+                full_text_similarity=ps.full_text_similarity,
             )
         )
 
@@ -442,4 +475,6 @@ def filter_report_with_whitelist(
         ignore_summary=new_ignore_summary,
         warnings=list(base_report.warnings),
         tender_exclusion=base_report.tender_exclusion,
+        # 白名单重算严格保留全文一致性矩阵
+        full_text_matrix=dict(base_report.full_text_matrix),
     )
